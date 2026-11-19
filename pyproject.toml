@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "autocad-mcp"
+version = "0.1.0"
+description = "An MCP server for AutoCAD whose job is to make the right thing easy and the wrong thing hard."
+readme = "README.md"
+# PLAYBOOK 1: py -3.12 only. Upper-bounded on purpose -- the COM habits here are
+# 3.12-verified, and a 3.13 arriving via an OS reinstall is exactly the class of event
+# that has broken this toolchain twice.
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "mcp>=1.2",
+    "pywin32>=306; sys_platform == 'win32'",
+    "pymupdf>=1.24",
+    "pillow>=10.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+xlsx = ["openpyxl>=3.1"]
+
+[project.scripts]
+cad-mcp = "cadmcp.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["cadkit", "cadmcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "live: needs a running AutoCAD with a scratch drawing open",
+    "dbx: uses ObjectDBX",
+]
+addopts = "-q"

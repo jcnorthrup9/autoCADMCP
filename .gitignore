@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Scratch output: renders, plots, state dumps. Never the record.
+scratch/
+*.pdf
+*.png
