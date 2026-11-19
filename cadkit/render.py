@@ -1,0 +1,219 @@
+"""Plot a layout and PROVE what came back. MCP_DESIGN invariant 3.
+
+Two scars, and this module exists to make both impossible.
+
+**The page size.** `render.py` answered `-PLOT`'s paper-size prompt with `""`, meaning "accept
+the default". After the 2026-11-12 OS reinstall the DWG-To-PDF default became Letter, so every
+full-sheet render came back 11x8.5 with the plan missing. The plot *succeeded*. The PNG
+*appeared*. It was wrong for days. The source now names the layout's own `CanonicalMediaName`
+explicitly, which fixes the request -- but **nothing checks the reply.** `assert_page_size` is
+the six lines that would have saved those days, and `plot_to_pdf` will not return without it.
+
+**The stale file.** A render guard checked that `bandchk.png` *existed*, so once plotting
+started failing it measured the previous run's picture. Three different bands returned
+byte-identical ink before anyone noticed (PLAYBOOK 41). The source deletes its PDF first but
+takes the PNG name from its caller and never clears it. Here every output filename is unique
+per call, so there is no previous run to measure.
+
+Nothing in this module plots to a plotter, and nothing saves the drawing (invariant 8).
+"""
+from __future__ import annotations
+
+import os
+import time
+from typing import Any
+
+from .config import Config
+from .log import get_logger
+from .results import Refused
+
+log = get_logger(__name__)
+_DEFAULT = Config()
+
+#: A plotted sheet's size must match config to within this, in inches. PDF points are
+#: 1/72 inch and AutoCAD's media sizes are exact, so the slack is for rounding only.
+SIZE_TOL = 0.02
+
+
+class PageSizeWrong(Refused):
+    """The plot succeeded and produced the wrong paper. Invariant 3."""
+
+
+def unique_name(stem: str, ext: str) -> str:
+    """A filename no previous run can own."""
+    return f"{stem}_{int(time.time() * 1000)}.{ext.lstrip('.')}"
+
+
+# ------------------------------------------------------------------ measuring
+def page_size_in(pdf_path: str) -> tuple[float, float]:
+    """The first page's size in inches."""
+    import pymupdf
+
+    with pymupdf.open(pdf_path) as doc:
+        if doc.page_count < 1:
+            raise Refused(f"{pdf_path} has no pages")
+        r = doc[0].rect
+    return (r.width / 72.0, r.height / 72.0)
+
+
+def assert_page_size(pdf_path: str, cfg: Config | None = None,
+                     tol: float = SIZE_TOL) -> tuple[float, float]:
+    """Raise unless the plot came back on the expected paper. Either orientation passes."""
+    cfg = cfg or _DEFAULT
+    got_w, got_h = page_size_in(pdf_path)
+    want = (cfg.sheet_w, cfg.sheet_h)
+    for w, h in (want, (want[1], want[0])):
+        if abs(got_w - w) <= tol and abs(got_h - h) <= tol:
+            return (got_w, got_h)
+    raise PageSizeWrong(
+        f"plot came back {got_w:.2f} x {got_h:.2f} in, expected "
+        f"{want[0]:.2f} x {want[1]:.2f}. The plot SUCCEEDED and the file EXISTS; the paper is "
+        f"wrong. Check the layout's media and that -PLOT was given it explicitly.",
+        pdf=pdf_path, got=(got_w, got_h), want=want)
+
+
+def rasterize(pdf_path: str, png_path: str, dpi: int = 60,
+              crop: tuple | list | None = None) -> str:
+    """PDF to PNG, optionally cropping a sheet-inch window. In-process.
+
+    The source shells out to a second interpreter because pymupdf lived only under 3.11; that
+    path is exactly what the OS reinstall broke. pymupdf is importable here, so there is no
+    subprocess and no interpreter path to go stale.
+
+    `crop` is `(x0, y0, x1, y1)` in sheet inches from the bottom-left, as the source uses.
+    """
+    import pymupdf
+
+    with pymupdf.open(pdf_path) as doc:
+        page = doc[0]
+        clip = None
+        if crop:
+            x0, y0, x1, y1 = (float(v) for v in crop)
+            height = page.rect.height
+            #: PDF y runs down from the top; sheet inches run up from the bottom.
+            clip = pymupdf.Rect(x0 * 72, height - y1 * 72, x1 * 72, height - y0 * 72)
+        page.get_pixmap(dpi=int(dpi), clip=clip).save(png_path)
+    return png_path
+
+
+def ink_fraction(png_path: str, threshold: int = 200) -> dict:
+    """What fraction of a PNG is ink. From `band_clear.py`.
+
+    PLAYBOOK 20: to find blank space, count ink -- never bounding boxes. A bounding box lies
+    in both directions here: a dimension's box spans its extension lines, a beam tag's box is
+    its leader, and a paper-space box is blind to whatever shows through a viewport.
+    """
+    from PIL import Image
+
+    with Image.open(png_path) as im:
+        grey = im.convert("L")
+        pixels = grey.width * grey.height
+        #: A 256-bin histogram, not a per-pixel loop: same answer, and it does not walk
+        #: millions of Python objects for a full-sheet render.
+        dark = sum(grey.histogram()[:max(0, min(256, threshold))])
+    return {"png": png_path, "pixels": pixels, "dark": dark,
+            "ink_pct": (100.0 * dark / pixels) if pixels else 0.0}
+
+
+def is_clear(png_path: str, max_ink_pct: float = 0.05) -> dict:
+    """Is this window free? The only trustworthy answer is a picture of it."""
+    out = ink_fraction(png_path)
+    out["clear"] = out["ink_pct"] <= max_ink_pct
+    out["threshold_pct"] = max_ink_pct
+    return out
+
+
+# ------------------------------------------------------------------ plotting
+def _plot_program(layout_name: str, media: str, offset: str, pdf_path: str) -> str:
+    """The `-PLOT` prompt sequence, from `render.py`.
+
+    `BACKGROUNDPLOT` is saved and restored: a background plot returns before the file exists,
+    which would defeat the poll loop. Nothing is written to the page setup either way -- the
+    `_N` near the end answers "save changes to page setup?".
+    """
+    from .lisp import lisp_path
+
+    return (
+        '(progn (setq _bg (getvar "BACKGROUNDPLOT")) (setvar "BACKGROUNDPLOT" 0) '
+        f'(command "_.-PLOT" "_Y" "{layout_name}" "" "{media}" "" "_L" "_N" "_L" "1:1" '
+        f'"{offset}" "_Y" "" "" "" "" "" "{lisp_path(pdf_path)}" "_N" "_Y") '
+        '(while (> (getvar "CMDACTIVE") 0) (command)) '
+        "(setvar \"BACKGROUNDPLOT\" _bg) (princ))"
+    )
+
+
+def resolve_layout(doc: Any, name: str | None = None, cfg: Config | None = None) -> Any:
+    """Activate and return a plotted layout. Refuses rather than taking `[0]`."""
+    from .com import plotted_layouts, retry
+
+    cfg = cfg or _DEFAULT
+    retry(lambda: doc.Activate())
+    candidates = plotted_layouts(doc, cfg)
+    if name:
+        match = [l for l in candidates if l.Name == name]
+        if not match:
+            raise Refused(
+                f"no plotted layout named {name!r}; have "
+                f"{[l.Name for l in candidates]}", layout=name)
+        lay = match[0]
+    else:
+        if not candidates:
+            raise Refused("this drawing has no plotted layouts")
+        if len(candidates) > 1:
+            #: PLAYBOOK 23: a layout's name is not the sheet's name. Picking silently is how
+            #: the wrong sheet gets measured, so say which one and why.
+            log.warning("no layout given; using %r of %s", candidates[0].Name,
+                        [l.Name for l in candidates])
+        lay = candidates[0]
+    #: Setting ActiveLayout can reject while AutoCAD is mid-command.
+    retry(lambda: setattr(doc, "ActiveLayout", lay))
+    return lay
+
+
+def plot_to_pdf(doc: Any, out_dir: str, layout: str | None = None,
+                media: str | None = None, cfg: Config | None = None,
+                stem: str = "render") -> dict:
+    """Plot one layout to a unique PDF and assert its page size before returning."""
+    from .lisp import send
+
+    cfg = cfg or _DEFAULT
+    lay = resolve_layout(doc, layout, cfg)
+    #: Name the layout's OWN media explicitly. "" means "accept the default", and the default
+    #: is whatever the OS last decided -- which is how every sheet came back Letter.
+    use_media = media or lay.CanonicalMediaName.replace("_", " ")
+    os.makedirs(out_dir, exist_ok=True)
+    pdf = os.path.join(out_dir, unique_name(stem, "pdf"))
+
+    send(doc, _plot_program(lay.Name, use_media, cfg.plot_offset, pdf))
+
+    deadline = time.time() + cfg.plot_timeout
+    while time.time() < deadline:
+        if os.path.exists(pdf) and os.path.getsize(pdf) > 0:
+            time.sleep(1.0)  # let the writer finish
+            break
+        time.sleep(0.5)
+    else:
+        raise Refused(
+            f"-PLOT produced no file within {cfg.plot_timeout:.0f}s. This is a failed plot, "
+            "not an empty sheet.", layout=lay.Name, media=use_media)
+
+    size = assert_page_size(pdf, cfg)
+    return {"pdf": pdf, "layout": lay.Name, "media": use_media,
+            "page_size_in": [round(size[0], 3), round(size[1], 3)], "asserted": True}
+
+
+def render(doc: Any, out_dir: str, layout: str | None = None,
+           paper_window: tuple | list | None = None, dpi: int | None = None,
+           media: str | None = None, measure_ink: bool = False,
+           cfg: Config | None = None, stem: str = "render") -> dict:
+    """Plot, assert the paper, rasterize to a unique PNG, optionally measure the ink."""
+    cfg = cfg or _DEFAULT
+    out = plot_to_pdf(doc, out_dir, layout=layout, media=media, cfg=cfg, stem=stem)
+    use_dpi = int(dpi or (cfg.dpi_crop if paper_window else cfg.dpi_full))
+    png = os.path.join(out_dir, unique_name(stem, "png"))
+    rasterize(out["pdf"], png, dpi=use_dpi, crop=paper_window)
+    out.update({"png": png, "dpi": use_dpi,
+                "paper_window": list(paper_window) if paper_window else None})
+    if measure_ink:
+        out.update(is_clear(png))
+    return out

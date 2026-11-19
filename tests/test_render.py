@@ -1,0 +1,148 @@
+"""Invariant 3: a render must prove its page size.
+
+This file is PLAYBOOK 43 as a unit test. The scar: `-PLOT`'s paper-size prompt was answered
+with `""`, the OS default became Letter, and every 36x24 sheet came back 11x8.5 with the plan
+missing -- while the plot succeeded and the PNG appeared. So the test builds both papers for
+real and demands that one passes and the other raises.
+"""
+from __future__ import annotations
+
+import os
+
+import pytest
+
+from cadkit import render
+from cadkit.config import Config
+
+pymupdf = pytest.importorskip("pymupdf")
+
+
+def _pdf(tmp_path, name, w_in, h_in, ink=False):
+    """A real one-page PDF at a given paper size."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=w_in * 72, height=h_in * 72)
+    if ink:
+        page.draw_rect(pymupdf.Rect(10, 10, w_in * 72 - 10, h_in * 72 - 10),
+                       fill=(0, 0, 0))
+    path = str(tmp_path / name)
+    doc.save(path)
+    doc.close()
+    return path
+
+
+@pytest.fixture
+def arch_d(tmp_path):
+    return _pdf(tmp_path, "archd.pdf", 36, 24)
+
+
+@pytest.fixture
+def letter(tmp_path):
+    return _pdf(tmp_path, "letter.pdf", 8.5, 11)
+
+
+# ------------------------------------------------------------------ the assertion
+def test_page_size_is_measured_in_inches(arch_d):
+    w, h = render.page_size_in(arch_d)
+    assert (round(w), round(h)) == (36, 24)
+
+
+def test_the_expected_paper_passes(arch_d):
+    assert render.assert_page_size(arch_d, Config())
+
+
+def test_letter_raises_instead_of_being_measured(letter):
+    """The whole scar in one assertion."""
+    with pytest.raises(render.PageSizeWrong) as ex:
+        render.assert_page_size(letter, Config())
+    msg = str(ex.value)
+    assert "8.50" in msg and "36.00" in msg
+    assert "SUCCEEDED" in msg, "the message must say the plot worked and the paper is wrong"
+
+
+def test_either_orientation_passes(tmp_path):
+    rotated = _pdf(tmp_path, "rot.pdf", 24, 36)
+    assert render.assert_page_size(rotated, Config())
+
+
+def test_a_config_override_changes_what_is_accepted(letter):
+    assert render.assert_page_size(letter, Config(sheet_w=8.5, sheet_h=11.0))
+
+
+def test_tolerance_is_tight_enough_to_catch_a_wrong_sheet(tmp_path):
+    """ANSI D is 34x22 -- close to ARCH D, and not the same paper."""
+    ansi_d = _pdf(tmp_path, "ansid.pdf", 34, 22)
+    with pytest.raises(render.PageSizeWrong):
+        render.assert_page_size(ansi_d, Config())
+
+
+# ------------------------------------------------------------------ unique names
+def test_output_names_are_unique_per_call():
+    """PLAYBOOK 41: a guard that writes to a fixed filename can pass on the PREVIOUS run's
+    file. Three bands returned byte-identical ink before anyone noticed."""
+    names = {render.unique_name("band", "png") for _ in range(3)}
+    import time
+    time.sleep(0.002)
+    names.add(render.unique_name("band", "png"))
+    assert len(names) > 1
+    assert all(n.startswith("band_") and n.endswith(".png") for n in names)
+
+
+# ------------------------------------------------------------------ ink
+def test_a_blank_page_has_almost_no_ink(tmp_path, arch_d):
+    png = str(tmp_path / "blank.png")
+    render.rasterize(arch_d, png, dpi=20)
+    assert render.ink_fraction(png)["ink_pct"] < 0.05
+
+
+def test_an_inked_page_is_not_clear(tmp_path):
+    inked = _pdf(tmp_path, "inked.pdf", 36, 24, ink=True)
+    png = str(tmp_path / "inked.png")
+    render.rasterize(inked, png, dpi=20)
+    out = render.is_clear(png)
+    assert out["ink_pct"] > 50
+    assert out["clear"] is False
+
+
+def test_a_blank_band_reads_as_clear(tmp_path, arch_d):
+    png = str(tmp_path / "band.png")
+    render.rasterize(arch_d, png, dpi=20)
+    assert render.is_clear(png)["clear"] is True
+
+
+# ------------------------------------------------------------------ cropping
+def test_crop_measures_from_the_bottom_left_in_sheet_inches(tmp_path):
+    """Sheet inches run up from the bottom-left; PDF y runs down from the top. Getting this
+    backwards crops the wrong half of the sheet and looks plausible."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=36 * 72, height=24 * 72)
+    #: Ink the BOTTOM 6 inches: PDF y from 18in to 24in down from the top.
+    page.draw_rect(pymupdf.Rect(0, 18 * 72, 36 * 72, 24 * 72), fill=(0, 0, 0))
+    src = str(tmp_path / "bottom.pdf")
+    doc.save(src)
+    doc.close()
+
+    low = str(tmp_path / "low.png")
+    high = str(tmp_path / "high.png")
+    render.rasterize(src, low, dpi=20, crop=(0, 0, 36, 6))
+    render.rasterize(src, high, dpi=20, crop=(0, 18, 36, 24))
+    assert render.ink_fraction(low)["ink_pct"] > 90, "y=0..6 must be the inked bottom"
+    assert render.ink_fraction(high)["ink_pct"] < 5, "y=18..24 must be the blank top"
+
+
+def test_crop_is_smaller_than_the_full_sheet(tmp_path, arch_d):
+    full = str(tmp_path / "full.png")
+    crop = str(tmp_path / "crop.png")
+    render.rasterize(arch_d, full, dpi=20)
+    render.rasterize(arch_d, crop, dpi=20, crop=(0, 0, 6, 4))
+    assert os.path.getsize(crop) < os.path.getsize(full)
+    assert render.ink_fraction(crop)["pixels"] < render.ink_fraction(full)["pixels"]
+
+
+# ------------------------------------------------------------------ the plot program
+def test_the_plot_program_names_the_media_explicitly():
+    """The bug was `""` here, meaning "accept the default"."""
+    prog = render._plot_program("S3.1", "ARCH D (36.00 x 24.00 Inches)", "0,0", r"C:\o\x.pdf")
+    assert "ARCH D (36.00 x 24.00 Inches)" in prog
+    assert "C:/o/x.pdf" in prog, "LISP needs forward slashes"
+    assert "BACKGROUNDPLOT" in prog, "a background plot returns before the file exists"
+    assert prog.count('"_N"') >= 1, "page setup changes must not be saved"
