@@ -32,9 +32,20 @@ py -3.12 -m cadmcp          # the server, stdio
 and no credential helper, so HTTPS has nowhere to get a token. Anonymous HTTPS *reads* work,
 which is how the target repo was confirmed to exist and be empty.
 
-The user fixes this, not us — either add `~/.ssh/id_ed25519.pub` to their GitHub account, or
-install `gh` and run `gh auth login`. **Verify with `git ls-remote` before claiming a push
-succeeded.**
+The user fixes this, not us. **Both remotes are already configured**, so whichever route they
+take, the push is one command:
+
+| route | remote to use |
+|---|---|
+| add `~/.ssh/id_ed25519.pub` to the GitHub account | `git push -u origin main` |
+| `winget install GitHub.cli` then `gh auth login` (sets up an HTTPS credential helper) | `git push -u origin-https main` |
+
+Suggest they run the auth step themselves with a leading `!` in the prompt, so its output lands
+in the conversation.
+
+**Verify with `git ls-remote origin` before claiming a push succeeded** — and note that
+anonymous HTTPS reads return exit 0 with no refs while the repo is empty, which is easy to
+misread as success.
 
 ### 2. The shim is not installed
 
