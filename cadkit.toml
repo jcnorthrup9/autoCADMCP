@@ -1,0 +1,8 @@
+# Marks this directory as a cadkit job root, and overrides PJC defaults.
+# See docs/CONFIG.md. Values here beat the shipped defaults; environment beats both.
+[cadkit]
+# sheet_w = 36.0
+# sheet_h = 24.0
+# ctb = "acad.ctb"
+# media_hint = "ARCH"
+# undo_ok_layers = ["D-DETAIL-LINE", "A-ANNO-NOTE"]

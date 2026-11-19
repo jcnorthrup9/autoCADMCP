@@ -1,0 +1,480 @@
+"""The eight tools. MCP_DESIGN §3.
+
+Small, verb-shaped, script-in. **Not** a 1:1 mirror of the COM object model -- the charter's
+§6 rules that out explicitly, and it is right: `AcadBlockReference.InsertionPoint` as a tool is
+a worse pywin32.
+
+The order is the pyrevit shape, which is validated and worth copying almost exactly:
+
+    cad_context  ->  cad_get_skill  ->  cad_query / cad_plan -> cad_modify  ->  cad_render
+
+Every tool returns the same envelope, so a refusal is data rather than a crash:
+
+    {"ok": bool, "flags": [...], "refused": null | "...", "fix": null | "...", ...}
+
+Refusals carry a `fix` because friction is only valuable if it points somewhere. MCP_DESIGN
+§8.4's bias was "refuse hard and early", and this follows it.
+"""
+from __future__ import annotations
+
+import os
+import traceback
+from typing import Any
+
+from cadkit import com, dbx, render as rnd, sheet as sht, state as st
+from cadkit.config import Config, load as load_config
+from cadkit.log import get_logger
+from cadkit.paths import Paths
+from cadkit.results import Refused, Result
+from cadkit.sidecar import Op, Sidecar, mark_undone, may_delete, ops_digest, read as read_sidecar, reverse
+
+from . import planstore, recorder, sandbox, skill
+
+log = get_logger(__name__)
+
+SKILLS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills")
+
+
+class Session:
+    """Everything one stdio conversation needs. Built once, lazily."""
+
+    def __init__(self, job: str | None = None):
+        self.paths = Paths(job=job).ensure()
+        self.cfg: Config = load_config(self.paths.job)
+        self.plans = planstore.PlanStore(self.paths.plans, ttl=self.cfg.plan_ttl)
+        self.gate = skill.SkillGate(required=self.cfg.require_skill)
+        self._book: skill.Playbook | None = None
+
+    @property
+    def book(self) -> skill.Playbook:
+        if self._book is None:
+            self._book = skill.load(SKILLS_DIR, self.paths.job)
+        return self._book
+
+    def doc(self, dwg: str | None = None) -> Any:
+        """The target drawing: the one named, or the active one."""
+        if dwg:
+            return com.get_doc(os.path.abspath(dwg), open_if_needed=False)
+        app = com.acad()
+        return com.retry(lambda: app.ActiveDocument)
+
+
+def envelope(fn):
+    """Turn a refusal into a payload, and anything else into one too."""
+    def wrapper(*args, **kwargs) -> dict:
+        try:
+            out = fn(*args, **kwargs)
+            out.setdefault("ok", True)
+            out.setdefault("refused", None)
+            return out
+        except Refused as ex:
+            log.warning("%s refused: %s", fn.__name__, ex)
+            return {"ok": False, "refused": str(ex),
+                    "fix": getattr(ex, "detail", {}).get("fix"),
+                    "detail": {k: v for k, v in getattr(ex, "detail", {}).items()
+                               if k != "fix"}}
+        except Exception as ex:  # pragma: no cover - surfaced, never swallowed
+            log.error("%s failed: %s", fn.__name__, ex)
+            return {"ok": False, "refused": f"{type(ex).__name__}: {ex}",
+                    "traceback": traceback.format_exc(limit=6)}
+    wrapper.__name__ = fn.__name__
+    wrapper.__doc__ = fn.__doc__
+    return wrapper
+
+
+# ====================================================================== 1. context
+@envelope
+def cad_context(session: Session, dwg: str | None = None,
+                check_disk: str | bool = "active") -> dict:
+    """What is open, dirty, and quiescent. The mandatory first call.
+
+    Invariant 4 is the point: the `Saved` flag describes the SESSION, the ObjectDBX read
+    describes the FILE, and both are returned with `authority` saying so. Reading `Saved` and
+    calling it "is my edit saved" is PLAYBOOK 42's failure.
+
+    `check_disk` defaults to `"active"`, not `"all"`: a DBX open costs ~3s, so checking ten
+    documents would make the mandatory first call feel broken. Pass `"all"` when it matters.
+    """
+    probe = com.quiescent()
+    out: dict = {"acad": probe, "job": {
+        "root": session.paths.job, "scratch": session.paths.scratch,
+        "sidecars": session.paths.sidecars, "plans": session.paths.plans}}
+    flags: list = []
+    if not probe["reachable"]:
+        flags.append("AutoCAD is not reachable; every other tool will refuse")
+        out["flags"] = flags
+        return out
+    if probe["quiescent"] is False:
+        flags.append("AutoCAD is mid-command; calls will be retried but may still refuse")
+
+    app = com.acad()
+    docs: list = []
+    for d in com.robust(lambda: list(app.Documents)):
+        try:
+            name = d.FullName
+        except Exception:  # pragma: no cover
+            continue
+        row: dict = {"dwg": name, "basename": os.path.basename(name),
+                     "layouts": [l.Name for l in com.plotted_layouts(d, session.cfg)]}
+        try:
+            row["saved_flag"] = bool(d.Saved)
+        except Exception:  # pragma: no cover
+            row["saved_flag"] = None
+        want_disk = (check_disk == "all"
+                     or (check_disk in ("active", True)
+                         and probe.get("active")
+                         and os.path.normcase(probe["active"]) == os.path.normcase(name)))
+        if want_disk and os.path.exists(name):
+            try:
+                row["on_disk"] = dbx.saved_state(name, d, session.cfg)["file"]
+            except Refused as ex:
+                row["on_disk"] = {"error": str(ex)}
+        row["authority"] = ("saved_flag describes the SESSION, not the file: a pan clears it "
+                            "and a COM edit can leave it set. on_disk describes the FILE.")
+        docs.append(row)
+
+    out["documents"] = docs
+    out["active"] = probe.get("active")
+    if not docs:
+        flags.append("no documents open")
+    out["skill"] = {"required": skill.CORE_NAME, "fetched": skill.CORE_NAME in session.gate.fetched,
+                    "sha256": session.gate.sha}
+    if not out["skill"]["fetched"]:
+        flags.append(f"call cad_get_skill('{skill.CORE_NAME}') before any write tool")
+    out["flags"] = flags
+    return out
+
+
+# ====================================================================== 2. get_skill
+@envelope
+def cad_get_skill(session: Session, name: str | None = None,
+                  sections: list | None = None, topic: str | None = None,
+                  scope: str = "all", full: bool = False) -> dict:
+    """Serve the playbook: the index by default, bodies on request.
+
+    See `cadmcp.skill` for why the default is the index rather than the corpus -- a mandatory
+    first call that serves 20k tokens spends the budget it exists to protect.
+    """
+    book = session.book
+    out: dict = {"skill": {"name": skill.CORE_NAME, "source": os.path.basename(book.source),
+                           "sha256": book.sha256, "sections": len(book.order),
+                           "chars": book.total_chars()}}
+    session.gate.mark(skill.CORE_NAME, book.sha256)
+
+    if full:
+        if str(full).lower() != "true" and full is not True:  # pragma: no cover
+            raise Refused("full must be an explicit true")
+        out["sections"] = book.index()
+        out["markdown"] = book.text
+        out["flags"] = [f"served the whole corpus ({book.total_chars()} chars); prefer "
+                        "sections or topic"]
+        return out
+
+    if sections:
+        out["sections"] = book.get(list(sections))
+        return out
+    if topic:
+        hits = book.search(topic)
+        out["sections"] = hits
+        out["flags"] = [] if hits else [f"ZERO: nothing in the playbook matches {topic!r}"]
+        return out
+
+    out["index"] = book.index(scope)
+    out["how"] = ("Pass sections=['20','41'] or sections=['count-ink-never-bounding-boxes'] "
+                  "for bodies, or topic='viewport scale'. Sections marked scope='job' carry "
+                  "measurements true of one specific drawing set -- useful, but not general.")
+    return out
+
+
+# ====================================================================== 3. query
+@envelope
+def cad_query(session: Session, code: str, dwg: str | None = None,
+              layout: str | None = None, limit: int = 500) -> dict:
+    """Run a read-only snippet and return structured rows.
+
+    One tool, not fifty: this replaces the plumbing of ~362 read-only scripts. `ops` is absent
+    from the namespace, so there is nothing to mutate through.
+    """
+    doc = session.doc(dwg)
+    lay = rnd.resolve_layout(doc, layout, session.cfg) if layout else None
+    ns = sandbox.build(doc, session.cfg, layout=lay, recorder=None)
+    before_saved = _saved(doc)
+
+    result = sandbox.run(code, ns, label="<cad_query>")
+
+    out = result.to_dict()
+    if len(result.rows) > limit:
+        out["rows"] = result.rows[:limit]
+        out["truncated"] = len(result.rows) - limit
+    #: A query that dirtied the drawing is a bug in the snippet, and a silent one.
+    if before_saved is True and _saved(doc) is False:
+        out.setdefault("flags", []).insert(
+            0, "this query left the drawing DIRTY -- cad_query must not mutate. Use "
+               "cad_plan/cad_modify, which record what they change.")
+        out["ok"] = False
+    out["dwg"] = com.retry(lambda: doc.FullName)
+    return out
+
+
+def _saved(doc: Any) -> bool | None:
+    try:
+        return bool(doc.Saved)
+    except Exception:  # pragma: no cover
+        return None
+
+
+# ====================================================================== 4. plan
+@envelope
+def cad_plan(session: Session, code: str, dwg: str | None = None,
+             layout: str | None = None, intent: str = "", ttl_s: float | None = None) -> dict:
+    """Run a writer in dry mode: return the proposed diff, write nothing."""
+    session.gate.require("cad_plan")
+    doc = session.doc(dwg)
+    path = com.retry(lambda: doc.FullName)
+    lay = rnd.resolve_layout(doc, layout, session.cfg) if layout else None
+
+    rec = recorder.Recorder(doc, apply=False, space=lay.Block if lay else None)
+    result = sandbox.run(code, sandbox.build(doc, session.cfg, layout=lay, recorder=rec),
+                         label="<cad_plan>")
+
+    record = session.plans.save(code, path, rec.ops, intent=intent,
+                               skill_sha=session.gate.sha, ttl=ttl_s)
+    out = {
+        "plan_id": record["plan_id"], "plan_hash": record["plan_hash"],
+        "ttl_s": record["ttl_s"], "ops_digest": record["ops_digest"],
+        "counts": rec.summary(), "ops": rec.ops,
+        "not_placed": rec.refusals,
+        "query": result.to_dict(),
+        "next": "cad_modify(plan_id=..., plan_hash=..., code=<the same code>)",
+    }
+    flags = list(result.flags)
+    if not rec.ops:
+        flags.insert(0, "ZERO: this plan proposes no changes at all")
+    if rec.refusals:
+        flags.append(f"{len(rec.refusals)} target(s) were considered and refused -- read "
+                     "not_placed before applying")
+    out["flags"] = flags
+    return out
+
+
+# ====================================================================== 5. modify
+@envelope
+def cad_modify(session: Session, plan_id: str, code: str, plan_hash: str | None = None,
+               dwg: str | None = None, layout: str | None = None,
+               verify_render: bool = False) -> dict:
+    """Apply a change. Always emits a sidecar. Refuses without a matching plan."""
+    session.gate.require("cad_modify")
+    doc = session.doc(dwg)
+    path = com.retry(lambda: doc.FullName)
+    lay = rnd.resolve_layout(doc, layout, session.cfg) if layout else None
+    space = lay.Block if lay else None
+
+    #: Gate 5: re-derive the plan against the live drawing before trusting the stored one.
+    dry = recorder.Recorder(doc, apply=False, space=space)
+    sandbox.run(code, sandbox.build(doc, session.cfg, layout=lay, recorder=dry),
+                label="<cad_modify dry>")
+    if session.cfg.require_plan:
+        record = session.plans.claim(plan_id, code, path, dry.ops, given_hash=plan_hash)
+    else:  # pragma: no cover - tests only
+        record = {"plan_id": plan_id, "plan_hash": plan_hash, "intent": ""}
+
+    live = recorder.Recorder(doc, apply=True, space=space)
+    result = sandbox.run(code, sandbox.build(doc, session.cfg, layout=lay, recorder=live),
+                         label="<cad_modify>")
+    com.regen(doc)
+
+    sc = Sidecar(path, tool="cad_modify", intent=record.get("intent", ""),
+                 plan={"plan_id": record.get("plan_id"),
+                       "plan_hash": record.get("plan_hash"),
+                       "code": code, "code_sha256": record.get("code_sha256")})
+    sc.target_stat()
+    for op in live.ops:
+        sc.add(op)
+
+    verify: dict = {"sheet_check": None, "unrecorded": []}
+    #: The honest half of invariant 1: a snippet could have set a property directly, so
+    #: compare what we applied against what a fresh dry run now reads back.
+    after = recorder.Recorder(doc, apply=False, space=space)
+    try:
+        sandbox.run(code, sandbox.build(doc, session.cfg, layout=lay, recorder=after),
+                    label="<cad_modify verify>")
+        residual = [o for o in after.ops if o.get("before") != o.get("after")]
+        if residual:
+            verify["unrecorded"] = [o.get("handle") for o in residual]
+    except Refused as ex:  # pragma: no cover
+        verify["verify_error"] = str(ex)
+
+    check = sht.check(doc, cfg=session.cfg)
+    verify["sheet_check"] = "PASS" if check.ok else check.flags
+
+    if verify_render:
+        try:
+            verify["render"] = rnd.render(doc, session.paths.scratch,
+                                          layout=lay.Name if lay else None,
+                                          cfg=session.cfg, measure_ink=True, stem="verify")
+        except Refused as ex:
+            verify["render"] = {"refused": str(ex)}
+
+    sc.verify(**verify)
+    sidecar_path = sc.write(session.paths.sidecars)
+    if session.cfg.require_plan:
+        session.plans.mark_claimed(plan_id, sc.op_id)
+
+    flags = list(result.flags)
+    ok = True
+    if verify["unrecorded"]:
+        flags.insert(0, f"SIDECAR INCOMPLETE: handles {verify['unrecorded']} still differ "
+                        "after applying, so something changed that was not recorded through "
+                        "ops. The sidecar was still written, so this is undoable.")
+        ok = False
+    if check.flags:
+        flags.append(f"cad_check now reports {len(check.flags)} problem(s)")
+
+    return {"ok": ok, "op_id": sc.op_id, "sidecar": sidecar_path,
+            "counts": live.summary(), "applied": live.ops, "verify": verify,
+            "undo": f"cad_undo(op_id={sc.op_id!r})", "flags": flags,
+            "not_placed": live.refusals}
+
+
+# ====================================================================== 6. undo
+@envelope
+def cad_undo(session: Session, op_id: str | None = None, sidecar: str | None = None,
+             dry: bool = True, dwg: str | None = None) -> dict:
+    """Replay a sidecar backwards. Dry by default, like every writer in the source."""
+    path = sidecar or _find_sidecar(session.paths.sidecars, op_id)
+    data = read_sidecar(path)
+    if data.get("undo", {}).get("status") == "undone":
+        raise Refused(f"{data['op_id']} was already undone by "
+                      f"{data['undo'].get('undone_by')}")
+
+    target = dwg or data["target"]["dwg"]
+    doc = com.get_doc(os.path.abspath(target), open_if_needed=False)
+    ops = reverse(data)
+
+    rows: list = []
+    counts = {"restored": 0, "deleted": 0, "recreated": 0, "skipped": 0}
+    rec = recorder.Recorder(doc, apply=not dry)
+
+    for op in ops:
+        handle = op.get("handle")
+        try:
+            entity = com.retry(lambda: doc.HandleToObject(handle)) if handle else None
+        except Exception:
+            #: The source's undo() skips vanished handles rather than failing. That is right:
+            #: a handle the user already deleted is not an error, it is nothing to do.
+            rows.append({"handle": handle, "result": "skipped",
+                         "why": "handle no longer exists"})
+            counts["skipped"] += 1
+            continue
+
+        try:
+            if op["kind"] == "modify":
+                rec.modify(entity, op["after"], from_op=op.get("from_op"))
+                rows.append({"handle": handle, "result": "restored"})
+                counts["restored"] += 1
+            elif op["kind"] == "delete":
+                current = str(com.retry(lambda: entity.Layer))
+                may_delete({"handle": handle, "layer": op.get("layer")},
+                           session.cfg.undo_ok_layers, current_layer=current)
+                if not dry:
+                    com.retry(lambda: entity.Delete())
+                rows.append({"handle": handle, "result": "deleted", "layer": current})
+                counts["deleted"] += 1
+            elif op["kind"] == "create":
+                spec = op.get("after")
+                if not spec:
+                    rows.append({"handle": handle, "result": "skipped",
+                                 "why": "no restore spec was recorded"})
+                    counts["skipped"] += 1
+                    continue
+                rec.create(spec, from_op=op.get("from_op"))
+                rows.append({"result": "recreated", "spec": spec.get("kind")})
+                counts["recreated"] += 1
+        except Refused as ex:
+            rows.append({"handle": handle, "result": "refused", "why": str(ex)})
+            counts["skipped"] += 1
+
+    out: dict = {"undoes": data["op_id"], "dry": dry, "counts": counts, "rows": rows,
+                 "source_sidecar": path}
+    if dry:
+        out["flags"] = ["DRY RUN - nothing was changed. Re-run with dry=False to apply."]
+        return out
+
+    com.regen(doc)
+    sc = Sidecar(target, tool="cad_undo", kind="undo", undoes=data["op_id"],
+                 intent=f"reverse {data['op_id']}")
+    sc.target_stat()
+    for op in rec.ops:
+        sc.add(op)
+    check = sht.check(doc, cfg=session.cfg)
+    sc.verify(sheet_check="PASS" if check.ok else check.flags)
+    out["sidecar"] = sc.write(session.paths.sidecars)
+    mark_undone(path, sc.op_id)
+    out["op_id"] = sc.op_id
+    out["flags"] = list(check.flags)
+    return out
+
+
+def _find_sidecar(sidecar_dir: str, op_id: str | None) -> str:
+    if not op_id:
+        raise Refused("pass op_id or sidecar")
+    for root, _dirs, files in os.walk(sidecar_dir):
+        for name in files:
+            if name.startswith(op_id) and name.endswith(".json"):
+                return os.path.join(root, name)
+    raise Refused(f"no sidecar for op_id {op_id!r} under {sidecar_dir}")
+
+
+# ====================================================================== 7. render
+@envelope
+def cad_render(session: Session, dwg: str | None = None, layout: str | None = None,
+               paper_window: list | None = None, dpi: int | None = None,
+               media: str | None = None, measure_ink: bool = False) -> dict:
+    """Plot a layout to PNG and prove the page size. Invariant 3."""
+    doc = session.doc(dwg)
+    out = rnd.render(doc, session.paths.scratch, layout=layout,
+                     paper_window=paper_window, dpi=dpi, media=media,
+                     measure_ink=measure_ink, cfg=session.cfg)
+    out["flags"] = []
+    if measure_ink and out.get("clear") is True:
+        out["flags"].append("this window is CLEAR (ink below threshold)")
+    return out
+
+
+# ====================================================================== 8. check
+@envelope
+def cad_check(session: Session, dwg: str | None = None, paths: list | None = None,
+              baseline_tag: str | None = None, capture_baseline: str | None = None) -> dict:
+    """The standing sheet invariants: device, media, CTB, origin, title block, viewport lock."""
+    targets = list(paths) if paths else [None if not dwg else dwg]
+    baseline = None
+    if baseline_tag:
+        baseline = st.load(session.paths.scratch, baseline_tag).get("layouts")
+
+    sheets: list = []
+    flags: list = []
+    passing = True
+    for target in targets:
+        doc = session.doc(target)
+        result = sht.check(doc, baseline=baseline, cfg=session.cfg)
+        sheets.append(result.to_dict())
+        flags.extend(result.flags)
+        passing = passing and result.ok
+        if capture_baseline:
+            st.write(st.capture(doc, cfg=session.cfg), session.paths.scratch,
+                     capture_baseline)
+
+    return {"ok": passing, "pass": passing, "sheets": sheets, "flags": flags,
+            "verdict": "ALL SHEET CHECKS PASS" if passing else f"{len(flags)} PROBLEM(S)"}
+
+
+TOOLS = {
+    "cad_context": cad_context,
+    "cad_get_skill": cad_get_skill,
+    "cad_query": cad_query,
+    "cad_plan": cad_plan,
+    "cad_modify": cad_modify,
+    "cad_undo": cad_undo,
+    "cad_render": cad_render,
+    "cad_check": cad_check,
+}

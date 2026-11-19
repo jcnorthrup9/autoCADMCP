@@ -1,0 +1,342 @@
+{
+ "source": "playbook.md",
+ "sha256": "487fafbd5e36cd2e6d0dec796c89aff2b26dd04d3c2e6ebaef5313e6c38a3231",
+ "sections": [
+  {
+   "id": "1",
+   "slug": "interpreters",
+   "title": "Interpreters",
+   "scope": "universal",
+   "chars": 1684
+  },
+  {
+   "id": "2",
+   "slug": "com-gotchas",
+   "title": "COM gotchas",
+   "scope": "universal",
+   "chars": 628
+  },
+  {
+   "id": "3",
+   "slug": "the-four-guard-xlsx-write",
+   "title": "The four-guard xlsx write",
+   "scope": "universal",
+   "chars": 832
+  },
+  {
+   "id": "4",
+   "slug": "recon-loop-geometry-is-a-shortlist",
+   "title": "Recon loop \u2014 geometry is a shortlist, renders decide",
+   "scope": "universal",
+   "chars": 632
+  },
+  {
+   "id": "4b",
+   "slug": "same-basename-sheet-files-what-is",
+   "title": "Same-basename sheet files \u2014 what is actually unsafe",
+   "scope": "universal",
+   "chars": 724
+  },
+  {
+   "id": "4c",
+   "slug": "whole-sheet-copy-gate-it-on",
+   "title": "Whole-sheet copy: gate it on the \"Lot 2 only\" count",
+   "scope": "universal",
+   "chars": 1474
+  },
+  {
+   "id": "4d",
+   "slug": "copyobjects-never-assert-a-1-1",
+   "title": "CopyObjects: never assert a 1:1 handle count",
+   "scope": "universal",
+   "chars": 793
+  },
+  {
+   "id": "5",
+   "slug": "xref-frames",
+   "title": "Xref frames",
+   "scope": "universal",
+   "chars": 417
+  },
+  {
+   "id": "5b",
+   "slug": "paper-space-viewports-com-gives-you",
+   "title": "Paper-space viewports: COM gives you HALF the view",
+   "scope": "universal",
+   "chars": 841
+  },
+  {
+   "id": "6",
+   "slug": "editing-text-in-a-paper-space",
+   "title": "Editing text in a paper-space table",
+   "scope": "universal",
+   "chars": 1508
+  },
+  {
+   "id": "7",
+   "slug": "annotation-conventions-and-checking-them",
+   "title": "Annotation conventions, and checking them",
+   "scope": "job",
+   "chars": 6329
+  },
+  {
+   "id": "8",
+   "slug": "marking-up-a-form-pdf-the",
+   "title": "Marking up a form PDF (the City's letter)",
+   "scope": "universal",
+   "chars": 2284
+  },
+  {
+   "id": "10",
+   "slug": "things-com-will-quietly-lie-to",
+   "title": "Things COM will quietly lie to you about",
+   "scope": "universal",
+   "chars": 3282
+  },
+  {
+   "id": "11",
+   "slug": "two-more-annotation-conventions",
+   "title": "Two more annotation conventions",
+   "scope": "universal",
+   "chars": 958
+  },
+  {
+   "id": "12",
+   "slug": "a-com-edit-does-not-refresh",
+   "title": "A COM edit does not refresh the screen \u2014 always Regen",
+   "scope": "universal",
+   "chars": 1738
+  },
+  {
+   "id": "13",
+   "slug": "which-room-is-this-symbol-in",
+   "title": "Which room is this symbol in? (and when the answer is wrong)",
+   "scope": "universal",
+   "chars": 1904
+  },
+  {
+   "id": "14",
+   "slug": "a-same-length-retext-makes-every",
+   "title": "A same-length retext makes every geometric guard a no-op",
+   "scope": "universal",
+   "chars": 665
+  },
+  {
+   "id": "15",
+   "slug": "symbols-are-not-always-blocks",
+   "title": "Symbols are not always blocks",
+   "scope": "universal",
+   "chars": 1317
+  },
+  {
+   "id": "16",
+   "slug": "a-paper-space-guard-is-blind",
+   "title": "A paper-space guard is blind to whatever shows through a viewport",
+   "scope": "universal",
+   "chars": 1717
+  },
+  {
+   "id": "17",
+   "slug": "a-schedule-row-s-symbol-is",
+   "title": "A schedule row's symbol is a separate block from the schedule",
+   "scope": "universal",
+   "chars": 1153
+  },
+  {
+   "id": "18",
+   "slug": "a-consultant-pdf-may-be-a",
+   "title": "A consultant PDF may be a pure scan",
+   "scope": "universal",
+   "chars": 827
+  },
+  {
+   "id": "19",
+   "slug": "two-drawings-can-share-a-file",
+   "title": "Two drawings can share a file name \u2014 and then only one can be open",
+   "scope": "universal",
+   "chars": 2022
+  },
+  {
+   "id": "20",
+   "slug": "finding-blank-space-count-ink-never",
+   "title": "Finding blank space: count ink, never bounding boxes",
+   "scope": "universal",
+   "chars": 1628
+  },
+  {
+   "id": "21",
+   "slug": "match-a-sheet-s-conventions-by",
+   "title": "Match a sheet's conventions by measuring them \u2014 except when they are wrong",
+   "scope": "job",
+   "chars": 1118
+  },
+  {
+   "id": "22",
+   "slug": "a-layout-s-first-viewport-is",
+   "title": "A layout's first viewport is not a real viewport",
+   "scope": "universal",
+   "chars": 689
+  },
+  {
+   "id": "23",
+   "slug": "a-layout-s-name-is-not",
+   "title": "A layout's name is not the sheet's name \u2014 and the ink check does not inherit it",
+   "scope": "universal",
+   "chars": 1525
+  },
+  {
+   "id": "24",
+   "slug": "a-reference-drawing-from-someone-else",
+   "title": "A reference drawing from someone else may not be the drawing they plotted",
+   "scope": "universal",
+   "chars": 1168
+  },
+  {
+   "id": "25",
+   "slug": "eave-or-rake-ask-the-rafters",
+   "title": "Eave or rake? Ask the rafters. And the wall is a fixed offset inside the roof edge",
+   "scope": "job",
+   "chars": 957
+  },
+  {
+   "id": "26",
+   "slug": "two-details-whose-titles-differ-by",
+   "title": "Two details whose titles differ by one condition split ALONG the thing, not across it",
+   "scope": "job",
+   "chars": 2266
+  },
+  {
+   "id": "27",
+   "slug": "a-clearance-list-must-cover-the",
+   "title": "A clearance list must cover the whole sheet, and bubbles need the linework too",
+   "scope": "job",
+   "chars": 1328
+  },
+  {
+   "id": "28",
+   "slug": "a-host-only-annotation-scan-is",
+   "title": "A host-only annotation scan is blind to the xref text that actually prints",
+   "scope": "universal",
+   "chars": 1130
+  },
+  {
+   "id": "29",
+   "slug": "a-beam-or-holdown-annotation-block",
+   "title": "A beam or holdown ANNOTATION block's bbox is its leader, not its text",
+   "scope": "job",
+   "chars": 964
+  },
+  {
+   "id": "30",
+   "slug": "a-partner-question-is-not-a",
+   "title": "A partner question is not a record \u2014 the package is open until the `ck_*` script ran",
+   "scope": "universal",
+   "chars": 1443
+  },
+  {
+   "id": "31",
+   "slug": "a-detail-number-is-local-to",
+   "title": "A detail number is local to its sheet set \u2014 only the engineer's own code travels",
+   "scope": "job",
+   "chars": 1067
+  },
+  {
+   "id": "32",
+   "slug": "a-callout-is-not-always-a",
+   "title": "A callout is not always a bubble \u2014 grep the text before believing a row is open",
+   "scope": "universal",
+   "chars": 1017
+  },
+  {
+   "id": "33",
+   "slug": "read-numbers-off-the-live-dwg",
+   "title": "Read numbers off the live DWG; a plotted PDF is a snapshot that goes stale",
+   "scope": "universal",
+   "chars": 897
+  },
+  {
+   "id": "34",
+   "slug": "two-lots-that-mirror-each-other",
+   "title": "Two lots that mirror each other will tell you exactly what one of them is missing",
+   "scope": "universal",
+   "chars": 895
+  },
+  {
+   "id": "35",
+   "slug": "editing-a-long-table-in-a",
+   "title": "Editing a long table in a Claude Doc: address cells by block id, not by position",
+   "scope": "universal",
+   "chars": 2377
+  },
+  {
+   "id": "36",
+   "slug": "never-carry-a-binary-through-your",
+   "title": "Never carry a binary through your own output - make the tool result spill to disk",
+   "scope": "universal",
+   "chars": 2333
+  },
+  {
+   "id": "37",
+   "slug": "state-that-lives-in-more-than",
+   "title": "State that lives in more than one file WILL drift -- generate, never maintain",
+   "scope": "universal",
+   "chars": 1196
+  },
+  {
+   "id": "38",
+   "slug": "a-sheet-is-not-on-the",
+   "title": "A sheet is not on the drawing set until the cover sheet says so",
+   "scope": "universal",
+   "chars": 742
+  },
+  {
+   "id": "39",
+   "slug": "on-onedrive-wrote-does-not-mean",
+   "title": "On OneDrive, \"wrote ...\" does not mean the file landed",
+   "scope": "universal",
+   "chars": 2059
+  },
+  {
+   "id": "40",
+   "slug": "n-notes-still-to-place-is",
+   "title": "\"N notes still to place\" is a text count, not a placement count -- histogram the handle first",
+   "scope": "universal",
+   "chars": 2430
+  },
+  {
+   "id": "41",
+   "slug": "a-guard-that-writes-to-a",
+   "title": "A guard that writes to a fixed filename can pass on the PREVIOUS run's file",
+   "scope": "universal",
+   "chars": 1475
+  },
+  {
+   "id": "42",
+   "slug": "dirty-means-the-session-differs-from",
+   "title": "\"DIRTY\" means the SESSION differs from the file -- it does not tell you which edits are unsaved",
+   "scope": "universal",
+   "chars": 1189
+  },
+  {
+   "id": "43",
+   "slug": "three-env-fixes-that-had-silently",
+   "title": "Three env fixes that had silently broken the whole S3.1 toolchain",
+   "scope": "universal",
+   "chars": 1841
+  },
+  {
+   "id": "44",
+   "slug": "two-target-lists-that-never-get",
+   "title": "Two target lists that never get compared will collide",
+   "scope": "universal",
+   "chars": 1059
+  },
+  {
+   "id": "45",
+   "slug": "mirrored-lot-is-a-per-layer",
+   "title": "\"Mirrored lot\" is a per-layer claim, never a whole-drawing one",
+   "scope": "job",
+   "chars": 1201
+  }
+ ]
+}

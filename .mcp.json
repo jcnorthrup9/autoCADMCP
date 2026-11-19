@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "autocad": {
+      "type": "stdio",
+      "command": "C:\\Users\\bletch\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
+      "args": [
+        "-m",
+        "cadmcp"
+      ],
+      "env": {
+        "CADKIT_JOB": "D:\\20_Experiments\\autoCADMCP",
+        "PYTHONUTF8": "1",
+        "PYTHONUNBUFFERED": "1"
+      }
+    }
+  }
+}

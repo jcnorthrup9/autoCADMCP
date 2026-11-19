@@ -12,7 +12,7 @@ readme = "README.md"
 # that has broken this toolchain twice.
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "mcp>=1.2",
+    "mcp>=2.3",
     "pywin32>=306; sys_platform == 'win32'",
     "pymupdf>=1.24",
     "pillow>=10.0",

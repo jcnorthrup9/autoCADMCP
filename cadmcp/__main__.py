@@ -1,0 +1,224 @@
+"""stdio entry point: `py -3.12 -m cadmcp`.
+
+The tool bodies live in `cadmcp.server` as plain functions taking a `Session`, so they stay
+callable and testable without an MCP client. This module is only the adapter: it binds each
+one to a typed wrapper whose signature the SDK turns into the tool's input schema, and whose
+docstring is what the calling model reads to decide what to do. Those descriptions are part of
+the design, not metadata -- half the value of this server is in telling a model what it must
+not assume.
+
+Written against **mcp 2.x**, where `FastMCP` became `MCPServer`.
+
+**stdout belongs to JSON-RPC.** Nothing here prints; `cadkit.log` writes to stderr, and
+`tests/test_structural.py` enforces that across both packages. One stray print and the client
+sees a dead server rather than a bad line.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+from typing import Any, Literal
+
+from cadkit.log import get_logger
+
+from .server import Session
+from . import server as srv
+
+log = get_logger(__name__)
+
+_STATE: dict = {"session": None}
+
+
+def session() -> Session:
+    """Built on first use, so importing the module needs neither AutoCAD nor a job root."""
+    if _STATE["session"] is None:
+        _STATE["session"] = Session(job=os.environ.get("CADKIT_JOB"))
+    return _STATE["session"]
+
+
+async def _run(fn, **kwargs) -> dict:
+    """COM blocks, so run it off the event loop."""
+    return await asyncio.to_thread(fn, session(), **kwargs)
+
+
+# ====================================================================== tools
+async def cad_context(dwg: str | None = None,
+                      check_disk: Literal["active", "all", "none"] = "active") -> dict:
+    """MANDATORY FIRST CALL. What AutoCAD has open, whether it is quiescent, and for each
+    drawing BOTH dirty signals: the session's `Saved` flag and the file on disk, each
+    labelled with its authority.
+
+    Never answer "is my edit saved" from the `Saved` flag alone -- a pan clears it and a COM
+    edit can leave it set. `check_disk="all"` costs about 3 seconds per document.
+    """
+    return await _run(srv.cad_context, dwg=dwg,
+                      check_disk=False if check_disk == "none" else check_disk)
+
+
+async def cad_get_skill(sections: list[str] | None = None, topic: str | None = None,
+                        scope: Literal["all", "universal", "job"] = "all",
+                        full: bool = False) -> dict:
+    """Serve the drafting playbook. CALL THIS BEFORE ANY WRITE -- `cad_plan` and `cad_modify`
+    refuse until you have.
+
+    It holds measurements that cannot be derived from the API: that a dimension's bounding box
+    spans its extension lines so dimensions must be measured by their text box; that a beam
+    tag's bbox is its leader; that a table bbox wider than the sum of its columns means
+    breaking is on. A writer without these produces plausible, wrong drawings.
+
+    With no arguments it returns the index -- about a page. Pass `sections=["20","41"]` or a
+    slug, or `topic="viewport scale"`, for bodies. Sections marked `scope="job"` carry
+    measurements true of one specific drawing set: useful, but not general. `full=True` serves
+    ~17k tokens and is rarely what you want.
+    """
+    return await _run(srv.cad_get_skill, sections=sections, topic=topic, scope=scope,
+                      full=full)
+
+
+async def cad_query(code: str, dwg: str | None = None, layout: str | None = None,
+                    limit: int = 500) -> dict:
+    """Run a READ-ONLY Python snippet against the drawing and return structured rows.
+
+    Available names include `doc`, `ms`, `ps`, `layouts`, `layout`, `pt`, `retry`, `robust`,
+    `walk_block`, `real_viewports`, `plotted_layouts`, `ink_fraction`, `is_clear`, `cfg`, and
+    `out` -- a Result you append to.
+
+    **Declare what you are hunting**: `out.expect("beams")` makes finding none a FLAGGED
+    result rather than a quiet empty list, which is the single most common way a recon has
+    silently reported nothing. Then `out.add("beams", handle=..., layer=...)`.
+
+    `walk_block` reports how many entities it had to skip; if that count is non-zero your
+    totals are a floor, not a total.
+    """
+    return await _run(srv.cad_query, code=code, dwg=dwg, layout=layout, limit=limit)
+
+
+async def cad_plan(code: str, dwg: str | None = None, layout: str | None = None,
+                   intent: str = "", ttl_s: float | None = None) -> dict:
+    """DRY RUN a writer: returns the proposed per-handle diff and a `plan_id`, and writes
+    nothing.
+
+    Same namespace as `cad_query`, plus `ops`:
+      - `ops.modify(entity, {"InsertionPoint": (x, y), "dyn.Angle2": a, "attr.DETNUM": "04"})`
+      - `ops.create({"kind": "Line", "layer": "D-DETAIL-LINE", "p1": ..., "p2": ...})`
+      - `ops.delete(entity, restore={...})` -- a delete without a restore spec is refused
+      - `ops.refuse("no clear band for callout 04")`
+
+    Call `ops.refuse` for every target you reject. Those come back as `not_placed`, which is
+    how a placement that ought to drop from 18 targets to 12 tells you so *before* writing.
+
+    Property names are namespaced because AutoCAD has three different setters: a bare name is
+    a COM property, `dyn.` is a dynamic block property, `attr.` is a block attribute.
+    """
+    return await _run(srv.cad_plan, code=code, dwg=dwg, layout=layout, intent=intent,
+                      ttl_s=ttl_s)
+
+
+async def cad_modify(plan_id: str, code: str, plan_hash: str | None = None,
+                     dwg: str | None = None, layout: str | None = None,
+                     verify_render: bool = False) -> dict:
+    """APPLY a change. Requires a `plan_id` from `cad_plan` and the SAME code.
+
+    It refuses if the plan expired, was already applied, the code differs by a byte, the file
+    was written since, or **a fresh dry run now proposes different work** -- that last gate is
+    what catches an unsaved COM edit, which moves nothing an mtime would show.
+
+    Always writes a sidecar recording before/after for every handle it touched, and returns an
+    undo token. Afterwards it re-reads what it changed; anything that differs but was not
+    recorded through `ops` comes back as `SIDECAR INCOMPLETE` with `ok: false` -- the sidecar
+    is still written, so it is still undoable.
+
+    It never saves the drawing. You save.
+    """
+    return await _run(srv.cad_modify, plan_id=plan_id, code=code, plan_hash=plan_hash,
+                      dwg=dwg, layout=layout, verify_render=verify_render)
+
+
+async def cad_undo(op_id: str | None = None, sidecar: str | None = None,
+                   dry: bool = True, dwg: str | None = None) -> dict:
+    """Replay a sidecar backwards. **Dry by default** -- pass `dry=false` to apply.
+
+    Restores recorded before-values, deletes what was created (only from the layer it was
+    created on, so a stale handle cannot delete someone else's work), re-creates what was
+    deleted from its restore spec, and skips handles that have since vanished rather than
+    failing on them. `sidecar` may be a path, including a pre-cadkit sidecar or a
+    `*_handles.txt` list. The undo is itself recorded, and itself undoable.
+    """
+    return await _run(srv.cad_undo, op_id=op_id, sidecar=sidecar, dry=dry, dwg=dwg)
+
+
+async def cad_render(dwg: str | None = None, layout: str | None = None,
+                     paper_window: list[float] | None = None, dpi: int | None = None,
+                     media: str | None = None, measure_ink: bool = False) -> dict:
+    """Plot a layout to PNG and ASSERT the page size, raising if the paper is wrong.
+
+    A plot can succeed, produce a file, and be the wrong size: answering the paper prompt with
+    a default once turned every 36x24 sheet into Letter with the plan missing, for days. Every
+    output filename is unique, so a guard can never measure a previous run's picture.
+
+    `paper_window` is `[x0, y0, x1, y1]` in sheet inches from the BOTTOM-LEFT. Pass
+    `measure_ink=true` to count ink rather than trusting a bounding box -- bounding boxes lie
+    here in both directions, and a paper-space box is blind to whatever shows through a
+    viewport.
+    """
+    return await _run(srv.cad_render, dwg=dwg, layout=layout, paper_window=paper_window,
+                      dpi=dpi, media=media, measure_ink=measure_ink)
+
+
+async def cad_check(dwg: str | None = None, paths: list[str] | None = None,
+                    baseline_tag: str | None = None,
+                    capture_baseline: str | None = None) -> dict:
+    """The standing sheet invariants: plot origin at 0,0, title block at 0,0, the expected
+    media and plot style table, no renderer as the plot device, and every real viewport
+    display-locked.
+
+    Optionally diff against a baseline captured earlier with `capture_baseline`, which is how
+    you prove an edit disturbed nothing it was not meant to. Note that the first
+    `AcDbViewport` in a layout is that layout's own pseudo-viewport and is correctly ignored.
+    """
+    return await _run(srv.cad_check, dwg=dwg, paths=paths, baseline_tag=baseline_tag,
+                      capture_baseline=capture_baseline)
+
+
+TOOL_FUNCS = (cad_context, cad_get_skill, cad_query, cad_plan, cad_modify, cad_undo,
+              cad_render, cad_check)
+
+INSTRUCTIONS = """\
+An AutoCAD server whose job is to make the right thing easy and the wrong thing hard.
+
+Start with cad_context, then cad_get_skill -- writers refuse until you have read the skill.
+Reads go through cad_query; writes are always cad_plan then cad_modify, and cad_modify refuses
+any plan it cannot hash-match against the live drawing.
+
+Four habits this server is built to enforce:
+  * Confirm on a render. Geometry narrows a shortlist; a picture decides.
+  * Declare what you are looking for (out.expect) so that finding none is flagged.
+  * Never read "is it saved" from the Saved flag -- cad_context gives you both signals.
+  * The server never saves a drawing. Ask the user to save.
+"""
+
+
+def build_app() -> Any:
+    from mcp.server.mcpserver import MCPServer
+
+    app = MCPServer(name="autocad", version="0.1.0", instructions=INSTRUCTIONS)
+    for fn in TOOL_FUNCS:
+        app.add_tool(fn, name=fn.__name__,
+                     description=(fn.__doc__ or "").strip())
+    return app
+
+
+def main() -> int:
+    try:
+        build_app().run(transport="stdio")
+    except KeyboardInterrupt:  # pragma: no cover
+        return 0
+    except Exception as ex:  # pragma: no cover
+        log.error("server exited: %s", ex)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

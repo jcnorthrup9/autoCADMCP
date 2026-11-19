@@ -1,0 +1,23 @@
+{
+  "//": "Copy to `.mcp.json` at the job root. Project-scoped, so it travels with the job.",
+  "//1": "Give the ABSOLUTE interpreter, not `py` + `-3.12`: the launcher resolves differently under a non-interactive parent, and splitting it across argv entries fails silently.",
+  "//2": "CADKIT_JOB must be the C: path, never a D: junction onto the same tree. ObjectDBX refuses a junction outright, and an open document's FullName is the real path, so every normcase match against the junction fails. That is invariant 7, and it made scripts assert 'not open' with the drawing open on screen.",
+  "//3": "PYTHONUTF8 replaces the per-script sys.stdout.reconfigure calls.",
+  "mcpServers": {
+    "autocad": {
+      "type": "stdio",
+      "command": "C:\\Users\\bletch\\AppData\\Local\\Programs\\Python\\Python312\\python.exe",
+      "args": [
+        "-m",
+        "cadmcp"
+      ],
+      "env": {
+        "CADKIT_JOB": "C:\\path\\to\\the\\job\\folder",
+        "CADKIT_HOME": "D:\\20_Experiments\\autoCADMCP",
+        "PYTHONUTF8": "1",
+        "PYTHONUNBUFFERED": "1",
+        "CADKIT_LOG": "INFO"
+      }
+    }
+  }
+}
