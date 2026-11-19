@@ -102,5 +102,10 @@ transport), and `test_no_save.py` asserts invariant 8 structurally.
 
 ## Status
 
-Early. The kernel extraction is the solid part; the plan/modify/undo recorder is new design, not
-extraction, and should be expected to change once real writers run through it.
+Early, and working. 317 tests pass; the server has been driven over stdio and verified
+read-only against a live AutoCAD session. The kernel extraction is the solid part; the
+plan/modify/undo recorder is new design rather than extraction, and should be expected to
+change once real writers run through it.
+
+**[docs/STATUS.md](docs/STATUS.md) is the file to read first** — what is built, what is still
+open, and where the charter turned out to be wrong.

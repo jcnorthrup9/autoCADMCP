@@ -1,0 +1,134 @@
+# Status — read this first
+
+Last updated **2026-11-19**. Written to be picked up cold by a session with no memory of
+building this.
+
+## Where things stand
+
+Built in one session on 2026-11-18 from [CHARTER.md](CHARTER.md), the design note that argued
+for it. All eight tools exist, all eight invariants are enforced, and the playbook is served
+through `cad_get_skill`.
+
+| | |
+|---|---|
+| Location | `D:\20_Experiments\autoCADMCP` |
+| Remote | `jcnorthrup9/autoCADMCP` — exists, empty, **nothing pushed** |
+| Branch | `main`, 7 commits |
+| Tests | **317 passing**, none needing AutoCAD |
+| Install | `py -3.12 -m pip install -e .` — already done on this machine |
+| Verified live | yes, read-only, against 6 drawings open in AutoCAD 2025 |
+
+```
+py -3.12 -m pytest          # 317 tests, no AutoCAD needed
+py -3.12 -m cadmcp          # the server, stdio
+```
+
+## Two things are open
+
+### 1. The push is blocked on auth
+
+`git@github.com:...` answers `Permission denied (publickey)`. The keys exist
+(`~/.ssh/id_ed25519`, `id_rsa`) but are not registered with the account. There is no `gh` CLI
+and no credential helper, so HTTPS has nowhere to get a token. Anonymous HTTPS *reads* work,
+which is how the target repo was confirmed to exist and be empty.
+
+The user fixes this, not us — either add `~/.ssh/id_ed25519.pub` to their GitHub account, or
+install `gh` and run `gh auth login`. **Verify with `git ls-remote` before claiming a push
+succeeded.**
+
+### 2. The shim is not installed
+
+`shim/e11lib.py` and `shim/rt.py` are drop-in replacements for the kernel files in the job
+folder at:
+
+```
+C:\Users\bletch\OneDrive\Employment\01-PJCDrafting\01 - Jobs\Current\18-Ajit - Senior Residences\johnExport\_claude\scripts\
+```
+
+Installing them means copying those two files over the originals. It is verified as safe:
+
+```
+py -3.12 tools/audit_starimport.py "<the job folder>"
+  from e11lib import *   267 files   -> shim complete
+  explicit imports: JOB SCRATCH acad get_doc pt retry -> all present
+  free names no shim provides: NONE
+```
+
+and it was proven end to end in a throwaway copy of the job's directory layout.
+
+**But it edits files in a live permit resubmittal, so ask the user before doing it.** Nothing
+is broken while it waits: the job's own kernel files are untouched and still work.
+
+## What NOT to do
+
+- **Do not rewrite the 469 scripts** in that job's `_claude/scripts`. They are the
+  correction-by-correction audit trail of a resubmittal, not a library. CHARTER §6 rules this
+  out and it still holds.
+- **Do not shim `ndlib.py`.** The audit settled this: nobody star-imports it, only `JOB` is
+  taken from it, and its sheet tables, lot-directory map and county APN patterns describe one
+  drawing set. Its MText normaliser *was* worth porting and is now `cadkit/text.py`.
+- **Do not quote CHARTER.md's numbers.** Three of its claims are wrong; see below.
+- **Do not `print()` in `cadkit` or `cadmcp`.** stdout is the MCP transport.
+  `tests/test_structural.py` will fail you.
+- **Do not turn off `require_plan`.** It exists for tests and defeats invariant 2.
+
+## Where the charter was wrong
+
+[INVARIANTS.md](INVARIANTS.md) has the full account. In brief:
+
+1. **Invariant 5's evidence.** "196 of 469 files reinvent a retry loop" is false — only **2**
+   files *define* `retry`; the 196 *call* the kernel's. Tier 1 was already centralised and
+   adopted. The real gaps were tier 2 (`rt.robust`, 30 files, and omitted from the charter's
+   own 788-line kernel count) and the invisible `try/except: continue` entity swallow.
+2. **Invariant 1 is not structural.** A snippet holds a live COM entity and can bypass the
+   recorder. `cad_modify` re-runs the dry pass and reports `SIDECAR INCOMPLETE` with
+   `ok: false`. The honest claim is "no write without a sidecar, **or a loud failure**".
+3. **A ninth invariant the charter misses: stdout is the MCP transport**, while 461 of the 469
+   source scripts print.
+
+Smaller: **35** files hardcode `JOB`, not 60 (26 with the `D:` junction form). The ObjectDBX
+version ladder was **already correct** in the source kernel; the real problem is **62** files
+hardcoding `AxDbDocument.25`. The playbook has **46** sections, not 45.
+
+Counts go stale. Generate them with `tools/audit_starimport.py`, do not re-quote prose —
+that is the playbook's own §37 rule applied to this repo.
+
+## Things to know before writing code here
+
+- **mcp 2.x**, where `FastMCP` became `MCPServer`. The decorator-based low-level `Server` API
+  in older examples does not exist — the first attempt failed with `'Server' object has no
+  attribute 'list_tools'`. `MCPServer.add_tool(fn, name, description)` derives the input
+  schema from the function's type hints, so **the tool docstrings in `cadmcp/__main__.py` are
+  the tool descriptions** a calling model reads. They are design, not metadata.
+- **`py -3.12` only.** Pinned `<3.13` in `pyproject.toml` on purpose: the COM habits are
+  3.12-verified, and a new minor Python arriving via an OS reinstall is exactly the class of
+  event that has broken this toolchain twice.
+- **`cadkit.paths` refuses to derive the job root from `__file__`**, and
+  `tests/test_paths.py` asserts that by AST. The shim derives it, because the shim really does
+  sit two levels inside a job. See invariant 7.
+- **Several tests are the specification**, not checks on it: `test_sandbox.py` pins the
+  injected namespace, `test_structural.py` pins the no-print / no-save / no-import-time-COM
+  rules, `test_text.py` cross-checks two independent normaliser implementations against each
+  other.
+- **This shell eats backslashes inside quoted heredocs.** Writing a Windows path through
+  `py -3.12 - <<'EOF'` turned `D:\20_Experiments\autoCADMCP` into control characters twice.
+  Use a file written by the editor tool, or forward slashes.
+
+## Plausible next steps
+
+Nothing here is committed to; the two open items above come first.
+
+- **A live integration suite** under `tests/live/` behind the existing `live` marker: a
+  plan → modify → undo → `cad_check` round trip on a **throwaway copy** of a sheet, plus a
+  deliberate `MEDIA=Letter` render that must raise. The marker and the config switches exist;
+  the tests do not.
+- **`cad_render` returning the image** as an MCP image content block, not just a path. The
+  charter's §3 asks for this and it is the tool's whole point — a picture decides.
+- **The `model_window` path for `cad_render`.** `render_m.py` in the job folder crops by model
+  coordinates through whichever viewport covers them, including the load-bearing correction
+  that a viewport's model centre is DXF 12 **plus** DXF 17 and its scale is 45/41. Not ported.
+- **The xlsx side**, which CHARTER §7 calls phase 4: 66 files use openpyxl and the four-guard
+  write discipline is already documented in playbook §3. `openpyxl` is already an optional
+  extra in `pyproject.toml`.
+- **CI**, if the repo ever reaches GitHub: `windows-latest`, 3.12, `pytest -m "not live"`.
+  `pywin32` imports without AutoCAD, which is why no module dispatches COM at import time.

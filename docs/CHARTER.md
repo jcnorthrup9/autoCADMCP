@@ -6,6 +6,14 @@ the user's own notes, so it states its evidence rather than asserting conclusion
 
 **Status: a proposal and a set of opinions. Nothing here is built.**
 
+> **This is the origin document, kept verbatim. It was written before anything existed, and
+> three of its claims turned out to be wrong — most importantly its evidence for invariant 5,
+> and its assertion that invariant 1 is structural. It also misses that stdout is the MCP
+> transport.**
+>
+> **Read [STATUS.md](STATUS.md) and [INVARIANTS.md](INVARIANTS.md) before acting on anything
+> below.** The argument held up; several of the numbers did not.
+
 ---
 
 ## 1. What actually exists today
