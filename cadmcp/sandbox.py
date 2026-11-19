@@ -33,7 +33,7 @@ import math
 import re
 from typing import Any
 
-from cadkit import com, lisp, render, sheet, state
+from cadkit import com, lisp, render, sheet, state, text
 from cadkit.config import Config
 from cadkit.log import get_logger
 from cadkit.results import Refused, Result
@@ -63,6 +63,9 @@ INJECTED = {
             "regen", "find_doc"),
     "measure": ("state", "sheet_check", "ink_fraction", "is_clear", "page_size_in",
                 "parse_dxf", "parse_point"),
+    "mtext": ("norm", "NORM", "norm_map", "raw_span", "raw_split_at_norm_len", "mask",
+              "derive_edits", "edit_risk", "digits_only_change", "is_tb_layer",
+              "is_container", "outside_sheet"),
     "output": ("out", "Result", "Refused"),
     "config": ("cfg",),
     "stdlib": ("math", "json", "re", "itertools", "collections", "difflib"),
@@ -101,6 +104,12 @@ def build(doc: Any, cfg: Config, layout: Any = None, recorder: Any = None,
         "page_size_in": render.page_size_in,
         "parse_dxf": lisp.parse_dxf,
         "parse_point": lisp.parse_point,
+        # -- MText: an entity's TextString is not its text. Compare keys, edit raw.
+        "norm": text.norm, "NORM": text.norm, "norm_map": text.norm_map,
+        "raw_span": text.raw_span, "raw_split_at_norm_len": text.raw_split_at_norm_len,
+        "mask": text.mask, "derive_edits": text.derive_edits, "edit_risk": text.edit_risk,
+        "digits_only_change": text.digits_only_change, "is_tb_layer": text.is_tb_layer,
+        "is_container": text.is_container, "outside_sheet": text.outside_sheet,
         # -- output
         "out": result,
         "Result": Result,
