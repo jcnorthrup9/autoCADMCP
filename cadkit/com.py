@@ -34,6 +34,7 @@ remembered.
 from __future__ import annotations
 
 import os
+import threading
 import time
 from typing import Any, Callable, Iterator
 
@@ -68,9 +69,51 @@ POISONED = ("unknown>", "does not support enumeration", "item.")
 _DEFAULT = Config()
 
 
+#: Per-thread flag for `ensure_com`. Deliberately thread-local and not a set of thread ids:
+#: a thread that dies and has its id reused must initialise again.
+_com_state = threading.local()
+
+#: `CoInitializeEx` saying "this thread already has the other apartment model". COM is usable;
+#: there is simply nothing for us to do, and nothing of ours to undo.
+RPC_E_CHANGED_MODE = -2147417850
+
+
 def _require_com() -> None:
     if not _HAVE_COM:
         raise Refused("pywin32 is not available; COM calls cannot run here")
+
+
+def ensure_com() -> bool:
+    """CoInitialize THIS thread, once. Returns whether this call did it.
+
+    **The scar.** `importing pythoncom` initialises COM -- for the importing thread only. Every
+    one of the 469 source scripts was a fresh interpreter doing its COM work on the main
+    thread, so the whole library never needed this and never learned it. The server is not a
+    script: `cadmcp.__main__` hands each tool to a worker thread, and the first live
+    `cad_context` through it came back
+
+        reachable: false ... CoInitialize has not been called
+
+    which the payload then labelled "AutoCAD is not reachable". AutoCAD was running the whole
+    time. A missing four-byte call read as a missing application, which is the worst class of
+    bug this package exists to prevent, so it is fixed at the bottom -- every COM entry point
+    calls this -- rather than only where it happened to surface.
+
+    Threads are never CoUninitialized. An apartment torn down while interface pointers from it
+    are still reachable is how you turn a usable `Document` into `RPC_E_WRONG_THREAD` the next
+    call, and a server's COM thread lives as long as the server.
+    """
+    _require_com()
+    if getattr(_com_state, "ready", False):
+        return False
+    try:
+        pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
+    except Exception as ex:  # pragma: no cover - needs a thread in the other apartment
+        if getattr(ex, "hresult", None) != RPC_E_CHANGED_MODE:
+            raise
+        log.debug("thread is already in a different COM apartment; using it as it is")
+    _com_state.ready = True
+    return True
 
 
 def _is_busy(ex: BaseException) -> bool:
@@ -137,14 +180,36 @@ def acad() -> Any:
     `ondisk_check.py` and `s31_l2_diff.py` use `Dispatch` deliberately, to get at ObjectDBX
     without a session; that belongs in `cadkit.dbx`, not here.
     """
-    _require_com()
+    ensure_com()
     return retry(lambda: win32com.client.GetActiveObject("AutoCAD.Application"))
 
 
 def pt(x: float, y: float, z: float = 0.0) -> Any:
     """A VARIANT point, which is what COM wants. From `e11lib.pt`."""
-    _require_com()
+    ensure_com()
     return VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_R8, (float(x), float(y), float(z)))
+
+
+#: `GetActiveObject` HRESULTs, named, because "not reachable" has covered three different
+#: situations and only one of them is the user's to fix. `CoInitialize has not been called`
+#: was reported as an absent AutoCAD for as long as the server existed; see `ensure_com`.
+UNREACHABLE: dict = {
+    -2147221021: ("not_running",
+                  "MK_E_UNAVAILABLE: no running AutoCAD registered itself. Start AutoCAD and "
+                  "open the drawing, then call cad_context again."),
+    -2147221008: ("com_not_initialised",
+                  "CoInitialize has not been called: this THREAD has no COM apartment. "
+                  "AutoCAD may well be running. This is a bug here, not a missing AutoCAD -- "
+                  "cadkit.com.ensure_com is meant to make it impossible."),
+    -2147467262: ("no_automation_interface",
+                  "E_NOINTERFACE: something answered as AutoCAD.Application but does not "
+                  "expose Automation. Check for a half-started or crashed acad.exe."),
+}
+
+
+def diagnose(ex: BaseException) -> tuple[str | None, str | None]:
+    """Name a COM failure and say who fixes it. `(kind, fix)`, either possibly None."""
+    return UNREACHABLE.get(getattr(ex, "hresult", None), (None, None))
 
 
 def quiescent(app: Any = None) -> dict:
@@ -152,9 +217,14 @@ def quiescent(app: Any = None) -> dict:
 
     `Documents.Count` is the real probe -- it raises while COM is wedged, which is why
     `wait_q.py` calls it rather than trusting `IsQuiescent` alone.
+
+    An unreachable AutoCAD also comes back named, under `kind`, with a `fix`. "Not reachable"
+    on its own has stood for an AutoCAD that is not running, one that is running behind an
+    uninitialised thread, and one that is mid-crash -- and the second of those is ours.
     """
     out: dict = {"reachable": False, "quiescent": None, "visible": None,
-                 "documents": None, "active": None, "error": None}
+                 "documents": None, "active": None, "error": None,
+                 "kind": None, "fix": None}
     try:
         a = app or acad()
         out["reachable"] = True
@@ -168,6 +238,8 @@ def quiescent(app: Any = None) -> dict:
             out["error"] = f"no active document: {str(ex)[:80]}"
     except Exception as ex:
         out["error"] = str(ex)[:160]
+        if not out["reachable"]:
+            out["kind"], out["fix"] = diagnose(ex)
     return out
 
 

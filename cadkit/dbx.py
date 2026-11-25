@@ -31,6 +31,7 @@ import tempfile
 from contextlib import contextmanager
 from typing import Any, Iterator
 
+from . import com
 from .config import Config
 from .log import get_logger
 from .results import Refused
@@ -66,6 +67,8 @@ def dbx_app() -> Any:
     """`Dispatch`, not `GetActiveObject`: DBX works without a live session."""
     if not _HAVE_COM:
         raise Refused("pywin32 is not available; ObjectDBX cannot run here")
+    #: A worker thread has no COM apartment of its own. See cadkit.com.ensure_com.
+    com.ensure_com()
     return win32com.client.Dispatch("AutoCAD.Application")
 
 

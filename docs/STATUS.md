@@ -18,17 +18,32 @@ sent. That was the first item on this file's own list of next steps -- "a pictur
 the server's first stated habit while the tool could only hand back a path a model cannot look
 at.
 
+Also 2026-11-25, and more serious: **the server never actually reached AutoCAD.** COM is
+initialised per *thread*, `asyncio.to_thread` handed every tool to a pool worker, and a worker
+that never imported `pythoncom` has no apartment — so the first live `cad_context` through the
+server came back `reachable: false` with `CoInitialize has not been called` underneath, and a
+flag reading "AutoCAD is not reachable". It was never reachable from there, and the payload
+said the wrong thing about why. `cadkit.com.ensure_com` now initialises whatever thread a COM
+call lands on, every entry point goes through it (enforced by AST scan), and `cadmcp.__main__`
+runs all COM on **one** dedicated thread, because interface pointers belong to their apartment
+and a pool would have produced intermittent `RPC_E_WRONG_THREAD` next. `com.diagnose` names
+the three unreachable cases and gives each a `fix`.
+
+The read-only live verification on 2026-11-18 was done through `cadkit` directly, on a main
+thread. That is why it passed and the server still could not talk to AutoCAD: **a live check
+has to go through `cadmcp`, over stdio, or it does not cover the thread the tools run on.**
+
 | | |
 |---|---|
 | Location | `D:\20_Experiments\autoCADMCP` |
 | Remote | `jcnorthrup9/autoCADMCP` — exists, empty, **nothing pushed** |
-| Branch | `main`, 10 commits |
-| Tests | **331 passing**, none needing AutoCAD |
+| Branch | `main`, 11 commits |
+| Tests | **342 passing**, none needing AutoCAD |
 | Install | `py -3.12 -m pip install -e .` — already done on this machine |
-| Verified live | yes, read-only, against 6 drawings open in AutoCAD 2025 |
+| Verified live | `cadkit` yes (read-only, 6 drawings, 2026-11-18). **The server over stdio: only as far as a correct "AutoCAD is not running"** — acad.exe was down on 2026-11-25 |
 
 ```
-py -3.12 -m pytest          # 331 tests, no AutoCAD needed
+py -3.12 -m pytest          # 342 tests, no AutoCAD needed
 py -3.12 -m cadmcp          # the server, stdio
 ```
 
@@ -120,6 +135,10 @@ that is the playbook's own §37 rule applied to this repo.
   attribute 'list_tools'`. `MCPServer.add_tool(fn, name, description)` derives the input
   schema from the function's type hints, so **the tool docstrings in `cadmcp/__main__.py` are
   the tool descriptions** a calling model reads. They are design, not metadata.
+- **COM is per-thread, and the server has exactly one COM thread.** `cadmcp.__main__.com_pool`
+  is `max_workers=1` on purpose — an invariant, not tuning. Anything that touches COM calls
+  `cadkit.com.ensure_com` first, and `tests/test_com_thread.py` enforces that by AST scan.
+  Never hand COM work to `asyncio.to_thread`; that is the bug that hid a running AutoCAD.
 - **`py -3.12` only.** Pinned `<3.13` in `pyproject.toml` on purpose: the COM habits are
   3.12-verified, and a new minor Python arriving via an OS reinstall is exactly the class of
   event that has broken this toolchain twice.
@@ -141,7 +160,9 @@ Nothing here is committed to; the two open items above come first.
 - **A live integration suite** under `tests/live/` behind the existing `live` marker: a
   plan → modify → undo → `cad_check` round trip on a **throwaway copy** of a sheet, plus a
   deliberate `MEDIA=Letter` render that must raise. The marker and the config switches exist;
-  the tests do not.
+  the tests do not. **Drive it through `cadmcp` over stdio, not by importing `cadkit`** — the
+  CoInitialize bug survived a live check precisely because the check went in the side door.
+  A `cad_render` with a real plot is also the only way to see the image block on the wire.
 - **The `model_window` path for `cad_render`.** `render_m.py` in the job folder crops by model
   coordinates through whichever viewport covers them, including the load-bearing correction
   that a viewport's model centre is DXF 12 **plus** DXF 17 and its scale is 45/41. Not ported.

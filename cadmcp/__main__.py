@@ -18,6 +18,8 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from typing import Any, Literal
 
 #: Imported at module scope, not inside `build_app`, because `cad_render`'s return
@@ -37,7 +39,7 @@ from . import server as srv
 
 log = get_logger(__name__)
 
-_STATE: dict = {"session": None}
+_STATE: dict = {"session": None, "pool": None}
 
 
 def session() -> Session:
@@ -47,9 +49,32 @@ def session() -> Session:
     return _STATE["session"]
 
 
+def com_pool() -> ThreadPoolExecutor:
+    """ONE thread, for every COM call this server ever makes.
+
+    `asyncio.to_thread` was here, and it is wrong twice over for AutoCAD.
+
+    The visible half: a pool worker has no COM apartment, so the first live `cad_context`
+    answered "AutoCAD is not reachable" with `CoInitialize has not been called` underneath,
+    while AutoCAD sat there running. `cadkit.com.ensure_com` fixes that wherever the call
+    lands, and would have been enough on its own.
+
+    The half that would have come back later: COM interface pointers belong to the apartment
+    that made them. A default pool hands successive calls to *different* workers, so a
+    `Document` fetched on one and touched on the next is `RPC_E_WRONG_THREAD` -- intermittently,
+    depending on which worker was free. One thread means one apartment, which is also how
+    AutoCAD's own Automation interface expects to be driven. `max_workers=1` is the invariant,
+    not a tuning choice: nothing here is parallel, because the drawing is not.
+    """
+    if _STATE["pool"] is None:
+        _STATE["pool"] = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cadmcp-com")
+    return _STATE["pool"]
+
+
 async def _run(fn, **kwargs) -> dict:
-    """COM blocks, so run it off the event loop."""
-    return await asyncio.to_thread(fn, session(), **kwargs)
+    """COM blocks, so run it off the event loop -- on the COM thread, never a pool worker."""
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(com_pool(), partial(fn, session(), **kwargs))
 
 
 # ====================================================================== tools

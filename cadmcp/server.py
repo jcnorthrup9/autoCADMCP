@@ -102,6 +102,11 @@ def cad_context(session: Session, dwg: str | None = None,
     flags: list = []
     if not probe["reachable"]:
         flags.append("AutoCAD is not reachable; every other tool will refuse")
+        #: Which kind of unreachable, when COM said. "Not reachable" has meant three
+        #: different things, and one of them was our own uninitialised thread.
+        if probe.get("fix"):
+            flags.append(probe["fix"])
+        out["fix"] = probe.get("fix")
         out["flags"] = flags
         return out
     if probe["quiescent"] is False:
