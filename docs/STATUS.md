@@ -1,6 +1,6 @@
 # Status — read this first
 
-Last updated **2026-11-19**. Written to be picked up cold by a session with no memory of
+Last updated **2026-11-25**. Written to be picked up cold by a session with no memory of
 building this.
 
 ## Where things stand
@@ -9,17 +9,26 @@ Built in one session on 2026-11-18 from [CHARTER.md](CHARTER.md), the design not
 for it. All eight tools exist, all eight invariants are enforced, and the playbook is served
 through `cad_get_skill`.
 
+Since then, on 2026-11-25: **`cad_render` returns the picture**, not a filename. It comes back
+as a second content block, downscaled to ~1400px on its longest edge, with the full-resolution
+PNG still on disk and still the only thing ink is ever measured on. `cadkit.render.attachment`
+does the copy; `cadmcp.__main__._image_blocks` turns it into a block; `attach=false` opts out,
+and a render too big for the cap reports `attachable: false` with a reason instead of being
+sent. That was the first item on this file's own list of next steps -- "a picture decides" was
+the server's first stated habit while the tool could only hand back a path a model cannot look
+at.
+
 | | |
 |---|---|
 | Location | `D:\20_Experiments\autoCADMCP` |
 | Remote | `jcnorthrup9/autoCADMCP` — exists, empty, **nothing pushed** |
-| Branch | `main`, 7 commits |
-| Tests | **317 passing**, none needing AutoCAD |
+| Branch | `main`, 10 commits |
+| Tests | **331 passing**, none needing AutoCAD |
 | Install | `py -3.12 -m pip install -e .` — already done on this machine |
 | Verified live | yes, read-only, against 6 drawings open in AutoCAD 2025 |
 
 ```
-py -3.12 -m pytest          # 317 tests, no AutoCAD needed
+py -3.12 -m pytest          # 331 tests, no AutoCAD needed
 py -3.12 -m cadmcp          # the server, stdio
 ```
 
@@ -133,8 +142,6 @@ Nothing here is committed to; the two open items above come first.
   plan → modify → undo → `cad_check` round trip on a **throwaway copy** of a sheet, plus a
   deliberate `MEDIA=Letter` render that must raise. The marker and the config switches exist;
   the tests do not.
-- **`cad_render` returning the image** as an MCP image content block, not just a path. The
-  charter's §3 asks for this and it is the tool's whole point — a picture decides.
 - **The `model_window` path for `cad_render`.** `render_m.py` in the job folder crops by model
   coordinates through whichever viewport covers them, including the load-bearing correction
   that a viewport's model centre is DXF 12 **plus** DXF 17 and its scale is 45/41. Not ported.

@@ -146,3 +146,76 @@ def test_the_plot_program_names_the_media_explicitly():
     assert "C:/o/x.pdf" in prog, "LISP needs forward slashes"
     assert "BACKGROUNDPLOT" in prog, "a background plot returns before the file exists"
     assert prog.count('"_N"') >= 1, "page setup changes must not be saved"
+
+
+# ------------------------------------------------------------------ the attachment
+def test_a_big_render_is_downscaled_for_sending(tmp_path, arch_d):
+    """A 36x24 sheet at 60 dpi is 2160x1440. What goes on the wire should not be."""
+    png = str(tmp_path / "full.png")
+    render.rasterize(arch_d, png, dpi=60)
+    att = render.attachment(png, str(tmp_path / "att.png"), max_px=1400)
+
+    assert att["source_px"] == [2160, 1440]
+    assert max(att["px"]) == 1400
+    assert att["px"] == [1400, 933], "the aspect ratio must survive"
+    assert 0 < att["scale"] < 1
+    assert att["attachable"] is True
+    assert os.path.getsize(att["png"]) < os.path.getsize(png)
+
+
+def test_the_measured_png_is_never_the_one_resized(tmp_path, arch_d):
+    """Resampling moves ink, so the file ink_fraction counts must come back untouched."""
+    png = str(tmp_path / "full.png")
+    render.rasterize(arch_d, png, dpi=60)
+    before = render.ink_fraction(png)
+
+    att = render.attachment(png, str(tmp_path / "att.png"), max_px=200)
+
+    assert att["png"] != png
+    assert render.ink_fraction(png) == before
+
+
+def test_a_small_render_is_sent_as_it_is(tmp_path, arch_d):
+    png = str(tmp_path / "small.png")
+    render.rasterize(arch_d, png, dpi=10)
+    att = render.attachment(png, str(tmp_path / "att.png"), max_px=1400)
+
+    assert att["scale"] == 1.0
+    assert att["px"] == att["source_px"]
+
+
+def test_too_many_bytes_is_reported_not_sent(tmp_path, arch_d):
+    """An enormous render is a result worth seeing, not a reason to wedge the client."""
+    png = str(tmp_path / "full.png")
+    render.rasterize(arch_d, png, dpi=60)
+    att = render.attachment(png, str(tmp_path / "att.png"), max_px=1400, max_bytes=10)
+
+    assert att["attachable"] is False
+    assert "attach cap" in att["why"]
+    assert os.path.exists(att["png"]), "the file is still written, and still correct"
+    assert png in att["why"], "the refusal has to say where the good copy is"
+
+
+def test_the_attach_caps_come_from_config(tmp_path, arch_d, monkeypatch):
+    """render() must read the knobs, not the module defaults."""
+    calls: list = []
+
+    def spy(png, out, max_px, max_bytes):
+        calls.append((max_px, max_bytes))
+        return {"png": out, "attachable": True}
+
+    monkeypatch.setattr(render, "attachment", spy)
+    monkeypatch.setattr(render, "plot_to_pdf",
+                        lambda *a, **k: {"pdf": arch_d, "layout": "S3.1"})
+    cfg = Config(attach_max_px=640, attach_max_bytes=99)
+    out = render.render(object(), str(tmp_path), cfg=cfg, attach=True)
+
+    assert calls == [(640, 99)]
+    assert out["attach"]["attachable"] is True
+
+
+def test_no_attachment_unless_asked(tmp_path, arch_d, monkeypatch):
+    monkeypatch.setattr(render, "plot_to_pdf",
+                        lambda *a, **k: {"pdf": arch_d, "layout": "S3.1"})
+    out = render.render(object(), str(tmp_path), attach=False)
+    assert "attach" not in out

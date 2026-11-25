@@ -44,7 +44,7 @@ into one config module.
 | `cad_plan` | Runs a writer in **dry** mode: returns the proposed diff, writes nothing |
 | `cad_modify` | Applies a change. Always emits a sidecar + undo token |
 | `cad_undo` | Replays a sidecar backwards |
-| `cad_render` | Plots a layout to PNG and **proves the page size** |
+| `cad_render` | Plots a layout, **proves the page size**, and returns the image itself |
 | `cad_check` | The standing sheet invariants: device, media, CTB, origin, title block, viewport lock |
 
 `cad_query`, `cad_plan` and `cad_modify` take **code**, not a thousand enum parameters. That is

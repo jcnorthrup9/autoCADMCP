@@ -72,6 +72,12 @@ class Config:
     dpi_crop: int = 150
     #: Seconds to wait for -PLOT to produce a file.
     plot_timeout: float = 90.0
+    #: Longest edge of the render copy handed back inline, in pixels. See
+    #: cadkit.render.attachment: the PNG on disk stays full size, and the ink is always
+    #: measured on that, never on the copy.
+    attach_max_px: int = 1400
+    #: Over this many bytes the copy is described but not sent.
+    attach_max_bytes: int = 4194304
 
     # ---- COM ----------------------------------------------------------------
     #: ObjectDBX version ladder, tried in order. AutoCAD 2025 is "25".
@@ -108,6 +114,7 @@ _SCALARS: dict = {
     "ctb": str, "media_hint": str, "require_locked_viewports": bool,
     "plot_offset": str, "py_raster": str,
     "dpi_full": int, "dpi_crop": int, "plot_timeout": float,
+    "attach_max_px": int, "attach_max_bytes": int,
     "retry_n": int, "retry_wait": float, "robust_n": int, "robust_wait": float,
     "require_plan": bool, "require_skill": bool, "plan_ttl": float,
 }

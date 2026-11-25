@@ -111,6 +111,28 @@ def test_input_schemas_are_derived_from_the_signatures(client):
     assert "paper_window" in by_name["cad_render"]["inputSchema"]["properties"]
 
 
+def test_the_render_publishes_no_output_schema(client):
+    """It returns content blocks -- a payload and a picture -- so a schema describing its
+    return as data would be a lie, and would make the SDK validate a list against it."""
+    client.send("tools/list")
+    by_name = {t["name"]: t for t in client.read()["result"]["tools"]}
+    assert "outputSchema" not in by_name["cad_render"]
+    assert "attach" in by_name["cad_render"]["inputSchema"]["properties"]
+
+
+def test_the_render_description_tells_the_model_to_look(client):
+    """Habit one of four: a picture decides. The tool has to say so where it is read."""
+    #: Collapsed, because the docstring is hard-wrapped and the words straddle a newline.
+    desc = " ".join(by_name_description(client, "cad_render").split()).casefold()
+    assert "look at it" in desc
+    assert "content block" in desc
+
+
+def by_name_description(client, name: str) -> str:
+    client.send("tools/list")
+    return {t["name"]: t for t in client.read()["result"]["tools"]}[name]["description"]
+
+
 def test_get_skill_returns_the_index_without_autocad(client):
     payload = client.call("cad_get_skill")
     assert payload["ok"] is True

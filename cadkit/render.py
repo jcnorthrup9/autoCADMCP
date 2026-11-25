@@ -34,6 +34,15 @@ _DEFAULT = Config()
 #: 1/72 inch and AutoCAD's media sizes are exact, so the slack is for rounding only.
 SIZE_TOL = 0.02
 
+#: Longest edge, in pixels, of the copy handed to a model. A 36x24 sheet at `dpi_full` is
+#: 2160x1440; a vision model downsamples anything much over this anyway, so shipping the full
+#: raster costs bytes and buys no detail. The file on disk stays full size.
+ATTACH_MAX_PX = 1400
+
+#: Above this many bytes the copy is reported but NOT handed over. A render that came back
+#: enormous is a result worth seeing, not a reason to wedge the client's context.
+ATTACH_MAX_BYTES = 4 * 1024 * 1024
+
 
 class PageSizeWrong(Refused):
     """The plot succeeded and produced the wrong paper. Invariant 3."""
@@ -113,6 +122,43 @@ def ink_fraction(png_path: str, threshold: int = 200) -> dict:
         dark = sum(grey.histogram()[:max(0, min(256, threshold))])
     return {"png": png_path, "pixels": pixels, "dark": dark,
             "ink_pct": (100.0 * dark / pixels) if pixels else 0.0}
+
+
+def attachment(png_path: str, out_path: str, max_px: int = ATTACH_MAX_PX,
+               max_bytes: int = ATTACH_MAX_BYTES) -> dict:
+    """A copy of a render small enough to hand to a model, and the numbers that justify it.
+
+    **A separate file, always.** `ink_fraction` counts dark pixels, and resampling moves ink:
+    a hairline at 60 dpi can average away to nothing at a smaller size, which would make a
+    busy band read as clear -- the exact failure PLAYBOOK 20 and 41 are about. So the measured
+    PNG is never resized in place, and this copy is never what gets measured.
+
+    `attachable` is False, with a `why`, when the copy is still too large to send. Callers
+    report the dict either way: the path is good even when the bytes are not.
+    """
+    from PIL import Image
+
+    with Image.open(png_path) as im:
+        source_px = [im.width, im.height]
+        longest = max(source_px)
+        if longest <= max_px:
+            scale = 1.0
+            im.save(out_path)
+        else:
+            scale = max_px / float(longest)
+            im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))),
+                      Image.LANCZOS).save(out_path)
+
+    n_bytes = os.path.getsize(out_path)
+    with Image.open(out_path) as im:
+        px = [im.width, im.height]
+    out = {"png": out_path, "px": px, "source_px": source_px, "scale": round(scale, 4),
+           "bytes": n_bytes, "max_bytes": max_bytes, "attachable": n_bytes <= max_bytes}
+    if not out["attachable"]:
+        out["why"] = (f"{n_bytes} bytes is over the {max_bytes}-byte attach cap, so the image "
+                      f"is NOT inline. The PNG on disk is correct -- open {png_path} directly, "
+                      f"or re-render a paper_window instead of the whole sheet.")
+    return out
 
 
 def is_clear(png_path: str, max_ink_pct: float = 0.05) -> dict:
@@ -205,8 +251,13 @@ def plot_to_pdf(doc: Any, out_dir: str, layout: str | None = None,
 def render(doc: Any, out_dir: str, layout: str | None = None,
            paper_window: tuple | list | None = None, dpi: int | None = None,
            media: str | None = None, measure_ink: bool = False,
-           cfg: Config | None = None, stem: str = "render") -> dict:
-    """Plot, assert the paper, rasterize to a unique PNG, optionally measure the ink."""
+           cfg: Config | None = None, stem: str = "render",
+           attach: bool = False) -> dict:
+    """Plot, assert the paper, rasterize to a unique PNG, optionally measure the ink.
+
+    `attach=True` also writes the send-sized copy described by `attachment`, under
+    `out["attach"]`. The ink is measured on the full raster first, never on the copy.
+    """
     cfg = cfg or _DEFAULT
     out = plot_to_pdf(doc, out_dir, layout=layout, media=media, cfg=cfg, stem=stem)
     use_dpi = int(dpi or (cfg.dpi_crop if paper_window else cfg.dpi_full))
@@ -216,4 +267,8 @@ def render(doc: Any, out_dir: str, layout: str | None = None,
                 "paper_window": list(paper_window) if paper_window else None})
     if measure_ink:
         out.update(is_clear(png))
+    if attach:
+        out["attach"] = attachment(
+            png, os.path.join(out_dir, unique_name(f"{stem}_attach", "png")),
+            max_px=cfg.attach_max_px, max_bytes=cfg.attach_max_bytes)
     return out

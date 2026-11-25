@@ -429,15 +429,24 @@ def _find_sidecar(sidecar_dir: str, op_id: str | None) -> str:
 @envelope
 def cad_render(session: Session, dwg: str | None = None, layout: str | None = None,
                paper_window: list | None = None, dpi: int | None = None,
-               media: str | None = None, measure_ink: bool = False) -> dict:
-    """Plot a layout to PNG and prove the page size. Invariant 3."""
+               media: str | None = None, measure_ink: bool = False,
+               attach: bool = True) -> dict:
+    """Plot a layout to PNG and prove the page size. Invariant 3.
+
+    `attach` only prepares the send-sized copy and says whether it may be sent; the adapter in
+    `cadmcp.__main__` is what turns it into an image block, because only the adapter knows
+    about the wire.
+    """
     doc = session.doc(dwg)
     out = rnd.render(doc, session.paths.scratch, layout=layout,
                      paper_window=paper_window, dpi=dpi, media=media,
-                     measure_ink=measure_ink, cfg=session.cfg)
+                     measure_ink=measure_ink, cfg=session.cfg, attach=attach)
     out["flags"] = []
     if measure_ink and out.get("clear") is True:
         out["flags"].append("this window is CLEAR (ink below threshold)")
+    att = out.get("attach") or {}
+    if att and not att.get("attachable"):
+        out["flags"].append("the image is NOT inline: " + att.get("why", "too large"))
     return out
 
 

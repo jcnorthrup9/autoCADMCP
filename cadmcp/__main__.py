@@ -20,6 +20,16 @@ import os
 import sys
 from typing import Any, Literal
 
+#: Imported at module scope, not inside `build_app`, because `cad_render`'s return
+#: ANNOTATION names it and an annotation cannot be deferred. The SDK reads that annotation:
+#: naming `Image` tells it this tool returns content blocks rather than data, so it publishes
+#: no output schema and validates nothing against one. A bare `dict` happens to produce no
+#: output schema either, which is why today both work -- but `dict[str, Any]` DOES produce
+#: one, and under it a list return is a validation error. The annotation is what keeps that
+#: tightening from breaking the picture. `mcp` is a hard dependency, so the import costs
+#: nothing.
+from mcp.server.mcpserver.utilities.types import Image
+
 from cadkit.log import get_logger
 
 from .server import Session
@@ -150,8 +160,10 @@ async def cad_undo(op_id: str | None = None, sidecar: str | None = None,
 
 async def cad_render(dwg: str | None = None, layout: str | None = None,
                      paper_window: list[float] | None = None, dpi: int | None = None,
-                     media: str | None = None, measure_ink: bool = False) -> dict:
-    """Plot a layout to PNG and ASSERT the page size, raising if the paper is wrong.
+                     media: str | None = None, measure_ink: bool = False,
+                     attach: bool = True) -> list[dict | Image]:
+    """Plot a layout and HAND YOU THE PICTURE, having asserted the page size first. LOOK AT
+    IT -- geometry narrows a shortlist, a picture decides.
 
     A plot can succeed, produce a file, and be the wrong size: answering the paper prompt with
     a default once turned every 36x24 sheet into Letter with the plan missing, for days. Every
@@ -160,10 +172,34 @@ async def cad_render(dwg: str | None = None, layout: str | None = None,
     `paper_window` is `[x0, y0, x1, y1]` in sheet inches from the BOTTOM-LEFT. Pass
     `measure_ink=true` to count ink rather than trusting a bounding box -- bounding boxes lie
     here in both directions, and a paper-space box is blind to whatever shows through a
-    viewport.
+    viewport. Ink is always counted on the full-resolution PNG, never on the copy you are
+    sent, because resampling moves ink and a hairline can average away to nothing.
+
+    The image comes back as a second content block, downscaled to about 1400px on its longest
+    edge; `attach.png` is that copy and `png` is the full-size original on disk. A render too
+    large to send still returns its paths, with `attachable: false` and a reason -- crop a
+    `paper_window` instead of re-rendering the whole sheet. `attach=false` skips the image.
     """
-    return await _run(srv.cad_render, dwg=dwg, layout=layout, paper_window=paper_window,
-                      dpi=dpi, media=media, measure_ink=measure_ink)
+    payload = await _run(srv.cad_render, dwg=dwg, layout=layout, paper_window=paper_window,
+                         dpi=dpi, media=media, measure_ink=measure_ink, attach=attach)
+    return [payload, *_image_blocks(payload)]
+
+
+def _image_blocks(payload: Any) -> list[Image]:
+    """The render's picture, when there is one that may be sent.
+
+    A refusal is a payload here (see `cadmcp.server.envelope`), so every branch has to be
+    survivable: no `attach` key on a refused render, and no file if the plot never got that
+    far. Failing to attach must not turn a reported refusal into a crashed tool.
+    """
+    att = payload.get("attach") if isinstance(payload, dict) else None
+    if not isinstance(att, dict) or not att.get("attachable"):
+        return []
+    path = att.get("png")
+    if not path or not os.path.exists(path):
+        log.warning("render reported an attachable image at %r that is not there", path)
+        return []
+    return [Image(path=path)]
 
 
 async def cad_check(dwg: str | None = None, paths: list[str] | None = None,
