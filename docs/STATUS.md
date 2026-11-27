@@ -48,17 +48,17 @@ model-space rectangle is not a paper-space rectangle. `VIEWPORT_CODES` gained 5,
 |---|---|
 | Location | `D:\20_Experiments\autoCADMCP` |
 | Remote | `jcnorthrup9/autoCADMCP` — exists, empty, **nothing pushed** |
-| Branch | `main`, 12 commits |
-| Tests | **371 passing**, none needing AutoCAD |
+| Branch | `main`, 14 commits |
+| Tests | **379 passing**, none needing AutoCAD |
 | Install | `py -3.12 -m pip install -e .` — already done on this machine |
 | Verified live | `cadkit` yes (read-only, 6 drawings, 2026-11-18). **The server over stdio: only as far as a correct "AutoCAD is not running"** — acad.exe was down on 2026-11-25 |
 
 ```
-py -3.12 -m pytest          # 371 tests, no AutoCAD needed
+py -3.12 -m pytest          # 379 tests, no AutoCAD needed
 py -3.12 -m cadmcp          # the server, stdio
 ```
 
-## Two things are open
+## What is open
 
 ### 1. The push is blocked on auth
 
@@ -82,28 +82,54 @@ in the conversation.
 anonymous HTTPS reads return exit 0 with no refs while the repo is empty, which is easy to
 misread as success.
 
-### 2. The shim is not installed
+### 2. ~~The shim is not installed~~ — DONE 2026-11-27
 
-`shim/e11lib.py` and `shim/rt.py` are drop-in replacements for the kernel files in the job
-folder at:
+`shim/e11lib.py` and `shim/rt.py` are installed in the job folder at
 
 ```
 C:\Users\bletch\OneDrive\Employment\01-PJCDrafting\01 - Jobs\Current\18-Ajit - Senior Residences\johnExport\_claude\scripts\
 ```
 
-Installing them means copying those two files over the originals. It is verified as safe:
+Backups are `e11lib.py.bak_20261127` and `rt.py.bak_20261127`, beside them. **Rollback is one
+copy each**, and nothing else in the job was touched — not `ndlib.py`, and none of the 469
+scripts.
 
-```
-py -3.12 tools/audit_starimport.py "<the job folder>"
-  from e11lib import *   267 files   -> shim complete
-  explicit imports: JOB SCRATCH acad get_doc pt retry -> all present
-  free names no shim provides: NONE
-```
+**Two things the earlier notes got wrong.** Both are why this took a session rather than two
+`cp`s.
 
-and it was proven end to end in a throwaway copy of the job's directory layout.
+1. **`e11lib.py` was NOT pristine.** It was edited on 2026-11-18 (`e11lib.py.bak_20261118`
+   holds the original): a hardcoded `D:\OneDrive\...` `JOB` became
+   `os.path.dirname(os.path.dirname(SCRATCH))`, because that `D:` path is a junction —
+   `os.path.exists()` follows it, but an open document's `FullName` is the `C:` spelling, so
+   every `normcase` match failed and lot-parameterised scripts asserted "not open" with the
+   drawing open on screen. The shim derives `JOB` the same way, so the fix carried over. Check
+   this before trusting any "untouched" claim about a job folder again.
 
-**But it edits files in a live permit resubmittal, so ask the user before doing it.** Nothing
-is broken while it waits: the job's own kernel files are untouched and still work.
+2. **The shim would have broken ~30 scripts, and the audit could not see it.**
+   `tools/audit_starimport.py` compares **names**. The blocker was a **contract**:
+   `e11lib.get_doc(p, open_if_needed=False)` returned `None` when a drawing was not open, and
+   `cadkit.com.get_doc` refuses instead. 85 scripts branch on that `None`; in about 30 the
+   branch is `db = a.GetInterfaceObject("ObjectDBX.AxDbDocument.25"); db.Open(p)`, which is
+   the entire mechanism by which they read a closed drawing. A refusal makes it unreachable.
+   Fixed in `cadkit.compat.get_doc`, which restores the `None` for the not-open case only —
+   see `tests/test_compat.py`. **A name audit is not a compatibility audit.**
+
+**How it was verified**, with AutoCAD running and one drawing open:
+
+| check | result |
+|---|---|
+| `sd_inv.py` on a closed drawing (ObjectDBX path) | stdout **byte-identical**, 147 lines |
+| `sd_inv.py` on the open drawing (live-document path) | stdout **byte-identical**, 33 lines |
+| `sheetsafe.py` on the open drawing (explicit-import surface) | stdout **byte-identical**, 7 lines |
+| `vent_inv.py`, which fails on a relative path into `db.Open()` | fails **identically** — a pre-existing bug the shim neither fixes nor worsens |
+| every free name in all 267 star-importing scripts, against the installed module | all resolve |
+| names in the old kernel missing from the shim | none; it adds `find_doc, plotted_layouts, real_viewports, regen, robust, walk_block` |
+| `JOB` / `SCRATCH` / `E11` | identical |
+
+**The one behavioural change is a single line on stderr**, once per run:
+`INFO cadkit.compat: cadkit 0.1.0 is serving this script via the compat shim; JOB=...`.
+stdout is byte-identical, which was the design goal. `CADKIT_LOG=WARNING` brings stderr back
+to zero bytes.
 
 ## What NOT to do
 
@@ -138,6 +164,10 @@ hardcoding `AxDbDocument.25`. The playbook has **46** sections, not 45.
 
 Counts go stale. Generate them with `tools/audit_starimport.py`, do not re-quote prose —
 that is the playbook's own §37 rule applied to this repo.
+
+And `audit_starimport.py` answers one question only: does every **name** resolve. It cannot
+see a changed **contract**, which is what nearly broke 30 scripts on 2026-11-27 — see item 2
+under *What is open*. A clean audit is not clearance to install anything.
 
 ## Things to know before writing code here
 
