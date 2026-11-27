@@ -31,7 +31,9 @@ packages = ["cadkit", "cadmcp"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-    "live: needs a running AutoCAD with a scratch drawing open",
+    "live: needs a running AutoCAD; drives the server over stdio against a real drawing",
     "dbx: uses ObjectDBX",
 ]
-addopts = "-q"
+# The default run is the one that needs nothing installed but Python: `pytest`.
+# The live suite is `pytest -m live`, which overrides this (pytest takes the last -m).
+addopts = "-q -m 'not live'"

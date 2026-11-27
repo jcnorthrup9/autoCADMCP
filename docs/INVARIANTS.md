@@ -23,10 +23,25 @@ sidecar.
 
 **Where this is weaker than the charter says.** The charter calls undo "structural". It is not,
 quite. A snippet is handed a real COM entity, and `e.InsertionPoint = pt(x, y)` works whatever
-names the sandbox provides. What the server can do is *notice*: after applying, it re-runs the
-dry pass and compares, and anything that differs but was not recorded comes back as
-`SIDECAR INCOMPLETE` with `ok: false`. The sidecar is still written, so the change is still
-undoable.
+names the sandbox provides. What the server can do is *notice*: after applying, it re-reads
+every property it recorded and checks that the drawing holds the recorded value. A
+disagreement comes back as `SIDECAR INCOMPLETE` with `ok: false`, naming the handle, the
+property, what was recorded and what is actually there. The sidecar is still written, so the
+change is still undoable.
+
+**What that check does not catch, stated plainly.** It verifies the properties the sidecar
+*claims*. A snippet that sets some unrelated property directly — recording a `TextString` edit
+through `ops` while also assigning `e.Layer` behind it — leaves nothing for this to compare,
+and it will not be noticed.
+
+The first implementation tried to be broader and was worse. It compared the live value against
+what a *fresh dry run proposed next*, which asks "would re-running this writer do more work?".
+For any writer that is not idempotent — append, increment, nudge by a delta, renumber — the
+answer is always yes, so a live append reported `SIDECAR INCOMPLETE` on a write that had
+landed perfectly. It also did not actually detect the out-of-band case it was aimed at, since a
+property the writer never touches does not appear in the re-run's ops either. A guard that
+cries wolf on correct work is worse than a narrower guard that does not, because it teaches a
+caller to ignore the one flag that matters most.
 
 So the honest guarantee is **"no write without a sidecar, or a loud failure."** That is worth
 having. It is not the same claim.

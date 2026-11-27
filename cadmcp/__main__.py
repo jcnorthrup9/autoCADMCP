@@ -71,10 +71,39 @@ def com_pool() -> ThreadPoolExecutor:
     return _STATE["pool"]
 
 
+def _session_failure(ex: BaseException, tool: str) -> dict:
+    """A broken session as a PAYLOAD, in the shape `cadmcp.server.envelope` produces.
+
+    `session()` is built on first use, inside the first tool call, and anything it raises --
+    `CADKIT_JOB` pointing at a directory that does not exist, most likely of all on a first
+    run -- escapes `envelope`, because `envelope` wraps the tool body and this happens before
+    it. The SDK then answers every call with `isError: true` and the text
+
+        Error executing tool cad_context
+
+    while the actual reason, `REFUSED: job root does not exist: ...`, goes to this process's
+    stderr, which an MCP client does not show anyone. The most likely first-run failure was
+    the least legible one in the server. So it is caught here and answered in the same shape
+    as every other refusal, with the fix in it.
+    """
+    log.error("%s could not build a session: %s", tool, ex)
+    return {"ok": False,
+            "refused": f"{type(ex).__name__}: {ex}",
+            "fix": ("Point CADKIT_JOB at an existing job root -- the folder that holds "
+                    "_claude -- or unset it and run the server with that folder as the "
+                    "working directory."),
+            "detail": {"CADKIT_JOB": os.environ.get("CADKIT_JOB"),
+                       "cwd": os.getcwd()}}
+
+
 async def _run(fn, **kwargs) -> dict:
     """COM blocks, so run it off the event loop -- on the COM thread, never a pool worker."""
+    try:
+        sess = session()
+    except Exception as ex:
+        return _session_failure(ex, getattr(fn, "__name__", "a tool"))
     loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(com_pool(), partial(fn, session(), **kwargs))
+    return await loop.run_in_executor(com_pool(), partial(fn, sess, **kwargs))
 
 
 # ====================================================================== tools
@@ -160,9 +189,14 @@ async def cad_modify(plan_id: str, code: str, plan_hash: str | None = None,
     what catches an unsaved COM edit, which moves nothing an mtime would show.
 
     Always writes a sidecar recording before/after for every handle it touched, and returns an
-    undo token. Afterwards it re-reads what it changed; anything that differs but was not
-    recorded through `ops` comes back as `SIDECAR INCOMPLETE` with `ok: false` -- the sidecar
-    is still written, so it is still undoable.
+    undo token. Afterwards it re-reads every property it recorded and checks the drawing holds
+    what the sidecar says: a value that disagrees comes back as `SIDECAR INCOMPLETE` with
+    `ok: false`, naming the handle, the property, what was recorded and what is there. The
+    sidecar is still written, so it is still undoable.
+
+    Your writer does NOT have to be idempotent. The check compares recorded-against-live, not
+    against what re-running your code would propose next, so appending, incrementing and
+    renumbering are all fine.
 
     It never saves the drawing. You save.
     """

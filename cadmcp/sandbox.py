@@ -33,7 +33,7 @@ import math
 import re
 from typing import Any
 
-from cadkit import com, lisp, render, sheet, state, text
+from cadkit import com, lisp, render, sheet, state, text, viewport
 from cadkit.config import Config
 from cadkit.log import get_logger
 from cadkit.results import Refused, Result
@@ -61,8 +61,8 @@ INJECTED = {
     "document": ("doc", "acad", "ms", "ps", "layouts", "layout"),
     "com": ("pt", "retry", "robust", "walk_block", "real_viewports", "plotted_layouts",
             "regen", "find_doc"),
-    "measure": ("state", "sheet_check", "ink_fraction", "is_clear", "page_size_in",
-                "parse_dxf", "parse_point"),
+    "measure": ("state", "viewport", "sheet_check", "ink_fraction", "is_clear",
+                "page_size_in", "parse_dxf", "parse_point"),
     "mtext": ("norm", "NORM", "norm_map", "raw_span", "raw_split_at_norm_len", "mask",
               "derive_edits", "edit_risk", "digits_only_change", "is_tb_layer",
               "is_container", "outside_sheet"),
@@ -98,6 +98,11 @@ def build(doc: Any, cfg: Config, layout: Any = None, recorder: Any = None,
         "find_doc": com.find_doc,
         # -- measuring, never guessing
         "state": state,
+        #: Model-space geometry to paper inches, through the viewport that shows it. The
+        #: snippet cannot `import` anything, and without this it cannot ask what a viewport
+        #: covers -- which is the question you have to answer BEFORE choosing a model_window
+        #: to render, since `cad_render` refuses a window no viewport covers.
+        "viewport": viewport,
         "sheet_check": sheet.check,
         "ink_fraction": render.ink_fraction,
         "is_clear": render.is_clear,

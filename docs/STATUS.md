@@ -44,17 +44,49 @@ neither the view twist (DXF 51) nor the view direction (DXF 16), under either of
 model-space rectangle is not a paper-space rectangle. `VIEWPORT_CODES` gained 5, 410, 16 and
 51 to make that possible — the harvest could not previously say which sheet a viewport was on.
 
+And on 2026-11-27, the live suite: **`tests/live/` exists and passes** — 29 tests driving the
+server over stdio against a real AutoCAD and a throwaway copy of a real sheet. `pytest` still
+means the no-AutoCAD suite (`addopts` excludes the marker); `pytest -m live` is this one, and
+it skips cleanly where AutoCAD is absent. `tests/stdio.py` holds the one client both suites
+use, because the two failures that matter — stdout as the transport, COM as per-thread — only
+exist across a process boundary.
+
+It found two things on its first run, which is the argument for having it:
+
+1. **`cad_modify` reported `SIDECAR INCOMPLETE` on correct writes.** The check compared the
+   live value against what a fresh dry run *proposed next*, which asks "would re-running this
+   writer do more work?" — always yes for a writer that is not idempotent. Appending,
+   incrementing, nudging by a delta and renumbering are ordinary drafting edits, so this was
+   not an edge case, and a guard that fires on correct work teaches a caller to ignore the one
+   flag that matters most. `cadmcp.server.mismatches` now compares *recorded* against *live*,
+   per handle and property, and names both values. It is a function rather than six inline
+   lines so the regression is catchable without AutoCAD: `tests/test_verify.py`.
+   `docs/INVARIANTS.md` also now states plainly what the check does **not** cover.
+2. **A misconfigured `CADKIT_JOB` was the least legible failure in the server.** `session()`
+   is built inside the first tool call, so what it raised escaped `envelope`, and the SDK
+   answered every call with `isError: true` and the text `Error executing tool cad_context` —
+   the real reason going only to a stderr no MCP client shows. The likeliest first-run failure
+   there is. It is a payload now, with a fix in it.
+
+A third, smaller: a naive downscale of the attached render came back **larger than the
+full-resolution original** (351 KB against 328 KB, at 42% of the pixels) because LANCZOS turns
+crisp black-on-white into bands of unique anti-aliased greys. `render.attachment` now drops the
+two redundant channels when `is_greyscale` says there is no colour — 46% of the original on a
+real sheet, and a plot style that does keep colour keeps it.
+
 | | |
+
 |---|---|
 | Location | `D:\20_Experiments\autoCADMCP` |
 | Remote | `jcnorthrup9/autoCADMCP` — exists, empty, **nothing pushed** |
-| Branch | `main`, 14 commits |
-| Tests | **379 passing**, none needing AutoCAD |
+| Branch | `main`, 15 commits |
+| Tests | **397 passing** with no AutoCAD, plus **29 live** (`pytest -m live`) |
 | Install | `py -3.12 -m pip install -e .` — already done on this machine |
 | Verified live | `cadkit` yes (read-only, 6 drawings, 2026-11-18). **The server over stdio: only as far as a correct "AutoCAD is not running"** — acad.exe was down on 2026-11-25 |
 
 ```
-py -3.12 -m pytest          # 379 tests, no AutoCAD needed
+py -3.12 -m pytest          # 397 tests, no AutoCAD needed
+py -3.12 -m pytest -m live  # 29 more, against a running AutoCAD
 py -3.12 -m cadmcp          # the server, stdio
 ```
 
@@ -196,16 +228,18 @@ under *What is open*. A clean audit is not clearance to install anything.
 
 ## Plausible next steps
 
-Nothing here is committed to; the two open items above come first.
+Nothing here is committed to; the push above comes first.
 
-- **A live integration suite** under `tests/live/` behind the existing `live` marker: a
-  plan → modify → undo → `cad_check` round trip on a **throwaway copy** of a sheet, plus a
-  deliberate `MEDIA=Letter` render that must raise. The marker and the config switches exist;
-  the tests do not. **Drive it through `cadmcp` over stdio, not by importing `cadkit`** — the
-  CoInitialize bug survived a live check precisely because the check went in the side door.
-  A `cad_render` with a real plot is also the only way to see the image block on the wire.
 - **The xlsx side**, which CHARTER §7 calls phase 4: 66 files use openpyxl and the four-guard
   write discipline is already documented in playbook §3. `openpyxl` is already an optional
   extra in `pyproject.toml`.
-- **CI**, if the repo ever reaches GitHub: `windows-latest`, 3.12, `pytest -m "not live"`.
-  `pywin32` imports without AutoCAD, which is why no module dispatches COM at import time.
+- **A `cadkit.toml` for the Ajit job.** `cad_check` reports two problems on
+  `18-Ajit A4.1 - Prop. Floor Plans - Lot 1.dwg` that are almost certainly not problems: both
+  its layouts plot through **`PJCPlot.ctb`**, where `Config.ctb` defaults to `acad.ctb`. Other
+  sheets in the same job (A0.1, and the S3.1 in Downloads) really are on `acad.ctb`, so the
+  set is mixed and the default cannot be right for all of it. Settle which is correct and put
+  it in `<job>/cadkit.toml`; do not change the default to match one sheet. Until then, every
+  `cad_check` of an A4.x sheet carries two flags that mean nothing.
+- **CI**, if the repo ever reaches GitHub: `windows-latest`, 3.12, a plain `pytest` (which
+  already excludes `live`). `pywin32` imports without AutoCAD, which is why no module
+  dispatches COM at import time.

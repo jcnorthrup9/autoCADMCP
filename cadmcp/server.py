@@ -262,6 +262,51 @@ def cad_plan(session: Session, code: str, dwg: str | None = None,
     return out
 
 
+def mismatches(applied_ops: list, reread_ops: list) -> list[dict]:
+    """Properties the drawing does not hold the recorded value for. Invariant 1's teeth.
+
+    `applied_ops` are what was written and recorded; `reread_ops` come from re-running the
+    writer in dry mode afterwards, whose `before` values are **the live drawing now**. So the
+    comparison is `recorded after` against `live now`, per handle and property.
+
+    **Not against the dry run's own proposal.** That was the first implementation and it was
+    wrong twice over.
+
+    It cried wolf. Asking "would re-running this writer propose more work?" answers yes for
+    any writer that is not idempotent -- append to a string, increment a number, nudge by a
+    delta, renumber a sequence -- so a live `TextString + marker` reported SIDECAR INCOMPLETE
+    on a write that had landed perfectly. A guard that fires on correct work is worse than a
+    narrower one, because it teaches a caller to ignore the one flag that matters most.
+
+    And it did not catch what it was aimed at. The case it was meant to find is a snippet
+    assigning a property directly, behind `ops` -- but a property the writer never touches
+    does not appear in the re-run's ops either, so there was nothing to compare. What is
+    genuinely detectable is the claim the sidecar makes: that these handles hold these values.
+    This checks exactly that, and `docs/INVARIANTS.md` says plainly what it does not cover.
+
+    Only `modify` ops participate: a `create` has no `before`, and a `delete`'s `before` is a
+    restore spec rather than a set of property values.
+    """
+    recorded: dict = {}
+    for op in applied_ops:
+        if op.get("kind") != "modify":
+            continue
+        for prop, value in (op.get("after") or {}).items():
+            recorded[(op.get("handle"), prop)] = value
+
+    found: list[dict] = []
+    for op in reread_ops:
+        if op.get("kind") != "modify":
+            continue
+        handle = op.get("handle")
+        for prop, live_value in (op.get("before") or {}).items():
+            key = (handle, prop)
+            if key in recorded and live_value != recorded[key]:
+                found.append({"handle": handle, "property": prop,
+                              "recorded": recorded[key], "found": live_value})
+    return found
+
+
 # ====================================================================== 5. modify
 @envelope
 def cad_modify(session: Session, plan_id: str, code: str, plan_hash: str | None = None,
@@ -296,16 +341,16 @@ def cad_modify(session: Session, plan_id: str, code: str, plan_hash: str | None 
     for op in live.ops:
         sc.add(op)
 
-    verify: dict = {"sheet_check": None, "unrecorded": []}
-    #: The honest half of invariant 1: a snippet could have set a property directly, so
-    #: compare what we applied against what a fresh dry run now reads back.
+    verify: dict = {"sheet_check": None, "unrecorded": [], "mismatched": []}
+    #: Invariant 1's honest half: read the drawing back and check it holds what the sidecar
+    #: says. A fresh dry run is how the values are re-read, because it goes through the same
+    #: namespaced property reader the write did -- `mismatches` is what interprets them.
     after = recorder.Recorder(doc, apply=False, space=space)
     try:
         sandbox.run(code, sandbox.build(doc, session.cfg, layout=lay, recorder=after),
                     label="<cad_modify verify>")
-        residual = [o for o in after.ops if o.get("before") != o.get("after")]
-        if residual:
-            verify["unrecorded"] = [o.get("handle") for o in residual]
+        verify["mismatched"] = mismatches(live.ops, after.ops)
+        verify["unrecorded"] = sorted({m["handle"] for m in verify["mismatched"]})
     except Refused as ex:  # pragma: no cover
         verify["verify_error"] = str(ex)
 
@@ -327,10 +372,13 @@ def cad_modify(session: Session, plan_id: str, code: str, plan_hash: str | None 
 
     flags = list(result.flags)
     ok = True
-    if verify["unrecorded"]:
-        flags.insert(0, f"SIDECAR INCOMPLETE: handles {verify['unrecorded']} still differ "
-                        "after applying, so something changed that was not recorded through "
-                        "ops. The sidecar was still written, so this is undoable.")
+    if verify["mismatched"]:
+        detail = "; ".join(
+            f"{m['handle']}.{m['property']}: recorded {m['recorded']!r}, drawing holds "
+            f"{m['found']!r}" for m in verify["mismatched"][:5])
+        flags.insert(0, f"SIDECAR INCOMPLETE: {detail}. The drawing does not hold what was "
+                        "recorded, so something changed it outside ops. The sidecar was "
+                        "still written, so this is undoable.")
         ok = False
     if check.flags:
         flags.append(f"cad_check now reports {len(check.flags)} problem(s)")

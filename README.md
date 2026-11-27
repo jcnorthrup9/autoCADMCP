@@ -91,8 +91,10 @@ it will not guess one.
 ## Tests
 
 ```
-py -3.12 -m pytest              # no AutoCAD needed
-py -3.12 -m pytest -m live      # needs AutoCAD open on a scratch drawing
+py -3.12 -m pytest              # 397 tests, no AutoCAD needed
+py -3.12 -m pytest -m live      # 29 more: needs AutoCAD running. Opens its OWN
+                                # throwaway copy of a sheet and closes it unsaved,
+                                # so whatever you have open is left alone.
 ```
 
 The default run uses fakes and fixtures. Several tests are the specification rather than a

@@ -124,6 +124,23 @@ def ink_fraction(png_path: str, threshold: int = 200) -> dict:
             "ink_pct": (100.0 * dark / pixels) if pixels else 0.0}
 
 
+def is_greyscale(im: Any) -> bool:
+    """Does this image use colour at all? Exact, not a guess.
+
+    `getbbox()` on a channel difference is None only when every pixel is identical, so this
+    answers the question outright rather than sampling. Cheap at attachment size.
+    """
+    from PIL import Image, ImageChops
+
+    if im.mode in ("L", "1", "LA"):
+        return True
+    if im.mode not in ("RGB", "RGBA", "P"):
+        return False
+    r, g, b = im.convert("RGB").split()
+    return (ImageChops.difference(r, g).getbbox() is None
+            and ImageChops.difference(g, b).getbbox() is None)
+
+
 def attachment(png_path: str, out_path: str, max_px: int = ATTACH_MAX_PX,
                max_bytes: int = ATTACH_MAX_BYTES) -> dict:
     """A copy of a render small enough to hand to a model, and the numbers that justify it.
@@ -133,27 +150,45 @@ def attachment(png_path: str, out_path: str, max_px: int = ATTACH_MAX_PX,
     busy band read as clear -- the exact failure PLAYBOOK 20 and 41 are about. So the measured
     PNG is never resized in place, and this copy is never what gets measured.
 
+    **Greyscale, when the render has no colour in it.** Measured on a real ARCH D sheet, a
+    naive downscale to 1400px came back *larger than the full-resolution original* -- 351 KB
+    against 328 KB, at 42% of the pixels. A plot through `DWG To PDF` with `acad.ctb` is black
+    on white, which PNG stores as long identical runs; LANCZOS replaces every crisp edge with
+    a band of unique anti-aliased greys and destroys that. Dropping the two redundant channels
+    takes the same image to 46% of the original. `is_greyscale` decides exactly rather than
+    assuming, so a plot style that really does keep colour keeps it.
+
     `attachable` is False, with a `why`, when the copy is still too large to send. Callers
     report the dict either way: the path is good even when the bytes are not.
     """
     from PIL import Image
 
+    source_bytes = os.path.getsize(png_path)
     with Image.open(png_path) as im:
         source_px = [im.width, im.height]
         longest = max(source_px)
         if longest <= max_px:
             scale = 1.0
-            im.save(out_path)
+            copy = im.copy()
         else:
             scale = max_px / float(longest)
-            im.resize((max(1, round(im.width * scale)), max(1, round(im.height * scale))),
-                      Image.LANCZOS).save(out_path)
+            copy = im.resize(
+                (max(1, round(im.width * scale)), max(1, round(im.height * scale))),
+                Image.LANCZOS)
+        grey = is_greyscale(im)
+
+    if grey and copy.mode != "L":
+        copy = copy.convert("L")
+    copy.save(out_path, optimize=True)
+    copy.close()
 
     n_bytes = os.path.getsize(out_path)
     with Image.open(out_path) as im:
         px = [im.width, im.height]
+        mode = im.mode
     out = {"png": out_path, "px": px, "source_px": source_px, "scale": round(scale, 4),
-           "bytes": n_bytes, "max_bytes": max_bytes, "attachable": n_bytes <= max_bytes}
+           "bytes": n_bytes, "source_bytes": source_bytes, "mode": mode,
+           "max_bytes": max_bytes, "attachable": n_bytes <= max_bytes}
     if not out["attachable"]:
         out["why"] = (f"{n_bytes} bytes is over the {max_bytes}-byte attach cap, so the image "
                       f"is NOT inline. The PNG on disk is correct -- open {png_path} directly, "

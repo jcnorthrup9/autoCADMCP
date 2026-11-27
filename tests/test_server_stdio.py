@@ -7,75 +7,25 @@ rather than a bad line -- so the test asserts the handshake completes AND that s
 no traceback.
 
 `cad_get_skill` is the tool exercised end to end because it is the only one that needs no
-AutoCAD. The rest are covered by `tests/test_server.py` against fakes, and by `tests/live/`.
+AutoCAD; `tests/live/` is where the rest are driven against a real drawing. The client itself
+lives in `tests/stdio.py`, shared with that suite.
 """
 from __future__ import annotations
 
-import json
-import os
-import pathlib
-import subprocess
-import sys
-
 import pytest
 
-REPO = pathlib.Path(__file__).resolve().parent.parent
+from .stdio import Server
+
 EXPECTED_TOOLS = {"cad_context", "cad_get_skill", "cad_query", "cad_plan",
                   "cad_modify", "cad_undo", "cad_render", "cad_check"}
 
 
-class Client:
-    def __init__(self, proc: subprocess.Popen):
-        self.p = proc
-        self._id = 0
-
-    def send(self, method: str, params: dict | None = None, notify: bool = False):
-        msg: dict = {"jsonrpc": "2.0", "method": method, "params": params or {}}
-        if not notify:
-            self._id += 1
-            msg["id"] = self._id
-        self.p.stdin.write(json.dumps(msg) + "\n")
-        self.p.stdin.flush()
-
-    def read(self) -> dict:
-        while True:
-            line = self.p.stdout.readline()
-            if not line:
-                raise AssertionError("server closed stdout; stderr:\n"
-                                     + (self.p.stderr.read() or ""))
-            if line.strip():
-                return json.loads(line)
-
-    def call(self, name: str, arguments: dict | None = None) -> dict:
-        self.send("tools/call", {"name": name, "arguments": arguments or {}})
-        result = self.read()["result"]
-        if result.get("content"):
-            return json.loads(result["content"][0]["text"])
-        return result.get("structuredContent") or result
-
-
 @pytest.fixture
 def client(tmp_path):
-    env = dict(os.environ, CADKIT_JOB=str(tmp_path), PYTHONUTF8="1",
-               PYTHONUNBUFFERED="1", CADKIT_LOG="WARNING")
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "cadmcp"], cwd=str(REPO),
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        env=env, text=True, encoding="utf-8", bufsize=1)
-    c = Client(proc)
-    c.send("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
-                          "clientInfo": {"name": "pytest", "version": "0"}})
-    c.handshake = c.read()["result"]
-    c.send("notifications/initialized", notify=True)
-    try:
-        yield c
-    finally:
-        try:
-            proc.stdin.close()
-            proc.wait(timeout=5)
-        except Exception:
-            proc.kill()
-        c.stderr = proc.stderr.read() or ""
+    """A server on an empty job root, so nothing here needs AutoCAD or a real drawing."""
+    server = Server(job=str(tmp_path))
+    with server:
+        yield server
 
 
 def test_the_handshake_completes(client):
@@ -166,7 +116,22 @@ def test_stderr_carries_no_traceback(client):
     works but is quietly throwing."""
     client.send("tools/list")
     client.read()
-    client.p.stdin.close()
-    client.p.wait(timeout=10)
-    err = client.p.stderr.read() or ""
+    client.proc.stdin.close()
+    client.proc.wait(timeout=10)
+    err = client.proc.stderr.read() or ""
     assert "Traceback" not in err, err[:800]
+
+
+def test_a_job_root_that_does_not_exist_is_a_legible_refusal(tmp_path):
+    """`session()` is built inside the first tool call, so what it raises escapes `envelope`
+    -- and the SDK then answers every call with `isError: true` and the text "Error executing
+    tool cad_context", with the real reason only on a stderr no client shows. A bad
+    CADKIT_JOB is the likeliest first-run failure there is, so it gets the usual payload."""
+    missing = tmp_path / "nope" / "job"
+    with Server(job=str(missing)) as server:
+        payload = server.call("cad_context")
+
+    assert payload["ok"] is False
+    assert "job root does not exist" in payload["refused"]
+    assert "CADKIT_JOB" in payload["fix"]
+    assert payload["detail"]["CADKIT_JOB"] == str(missing)

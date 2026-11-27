@@ -277,3 +277,101 @@ def test_both_windows_at_once_is_refused(tmp_path):
     with pytest.raises(render.Refused, match="not both"):
         render.render(object(), str(tmp_path), model_window=[0.0, 0.0, 1.0, 1.0],
                       paper_window=[0.0, 0.0, 1.0, 1.0])
+
+
+# ------------------------------------------------------------------ the greyscale finding
+def _sheet_pdf(tmp_path, name="sheet.pdf", step=120, colour=False):
+    """Sparse linework and notes at ARCH D: roughly what a plotted sheet is.
+
+    `step` is the grid pitch in points. Density matters to what this measures, so it is a
+    parameter rather than a constant -- see the note in the size test below.
+    """
+    doc = pymupdf.open()
+    page = doc.new_page(width=36 * 72, height=24 * 72)
+    ink = (0.9, 0.1, 0.1) if colour else (0, 0, 0)
+    for i in range(0, 36 * 72, step):
+        page.draw_line(pymupdf.Point(i, 0), pymupdf.Point(i, 24 * 72), color=ink, width=0.4)
+    for j in range(0, 24 * 72, step):
+        page.draw_line(pymupdf.Point(0, j), pymupdf.Point(36 * 72, j), color=ink, width=0.4)
+    for n in range(60):
+        page.insert_text(pymupdf.Point(40 + (n % 10) * 240, 60 + (n // 10) * 180),
+                         f"NOTE {n}: 2X6 @ 16 O.C.", fontsize=9, color=ink)
+    path = str(tmp_path / name)
+    doc.save(path)
+    doc.close()
+    return path
+
+
+def test_dropping_colour_is_what_makes_the_copy_small(tmp_path):
+    """The measured regression and its fix, stated so that it cannot depend on the fixture.
+
+    On a real ARCH D sheet a naive downscale to 1400px came back 351KB against the original's
+    328KB -- LARGER, at 42% of the pixels. LANCZOS replaces every crisp edge with a band of
+    unique anti-aliased greys, and PNG stored the original as long identical runs. Measured
+    across densities, the greyscale copy is 45-62% of the RGB copy of the SAME resize, so
+    that comparison is the claim being made here; "smaller than the original" is a property
+    of the drawing, which the next test covers separately.
+    """
+    from PIL import Image
+
+    png = str(tmp_path / "full.png")
+    render.rasterize(_sheet_pdf(tmp_path), png, dpi=60)
+    att = render.attachment(png, str(tmp_path / "att.png"), max_px=1400)
+
+    assert att["mode"] == "L", "a monochrome plot has no business being sent as RGB"
+    with Image.open(png) as im:
+        scale = 1400 / max(im.width, im.height)
+        rgb = im.resize((round(im.width * scale), round(im.height * scale)), Image.LANCZOS)
+    rgb_path = str(tmp_path / "rgb.png")
+    rgb.save(rgb_path, optimize=True)
+
+    assert att["bytes"] < os.path.getsize(rgb_path) * 0.8, (
+        f"greyscale saved nothing: {att['bytes']} against RGB's {os.path.getsize(rgb_path)}")
+
+
+def test_the_attachment_is_smaller_than_the_original_on_a_normal_sheet(tmp_path):
+    """What the caller actually wants, on sheet-like content.
+
+    Deliberately not asserted for every input: a pathologically periodic original -- a dense
+    grid at exactly the pixel pitch -- compresses better than any downscale of it can, and no
+    choice of filter changes that. That is what `max_bytes` and `attachable: false` are for,
+    rather than a promise this cannot keep.
+    """
+    png = str(tmp_path / "full.png")
+    render.rasterize(_sheet_pdf(tmp_path, step=120), png, dpi=60)
+    att = render.attachment(png, str(tmp_path / "att.png"), max_px=1400)
+
+    assert att["bytes"] < att["source_bytes"]
+    assert att["source_bytes"] == os.path.getsize(png)
+
+
+def test_a_render_with_colour_in_it_keeps_its_colour(tmp_path):
+    """`is_greyscale` decides exactly rather than assuming every plot is monochrome: a plot
+    style that really does keep colour must not be flattened to grey behind the caller."""
+    png = str(tmp_path / "colour.png")
+    render.rasterize(_sheet_pdf(tmp_path, "colour.pdf", colour=True), png, dpi=40)
+    att = render.attachment(png, str(tmp_path / "att.png"), max_px=800)
+
+    assert att["mode"] in ("RGB", "P"), "colour was discarded"
+
+
+def test_is_greyscale_is_exact_not_a_sample(tmp_path):
+    from PIL import Image
+
+    grey = Image.new("RGB", (8, 8), (40, 40, 40))
+    assert render.is_greyscale(grey) is True
+    #: ONE off-grey pixel is enough. A sampling check would miss it.
+    grey.putpixel((7, 7), (40, 41, 40))
+    assert render.is_greyscale(grey) is False
+    assert render.is_greyscale(Image.new("L", (4, 4), 200)) is True
+
+
+def test_an_already_small_render_is_still_shrunk_by_dropping_colour(tmp_path):
+    """Scale 1.0 is not a reason to send three identical channels."""
+    png = str(tmp_path / "small.png")
+    render.rasterize(_sheet_pdf(tmp_path, "small.pdf"), png, dpi=10)
+    att = render.attachment(png, str(tmp_path / "att.png"), max_px=4000)
+
+    assert att["scale"] == 1.0
+    assert att["px"] == att["source_px"]
+    assert att["mode"] == "L"
