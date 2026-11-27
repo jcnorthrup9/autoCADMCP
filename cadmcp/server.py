@@ -262,6 +262,31 @@ def cad_plan(session: Session, code: str, dwg: str | None = None,
     return out
 
 
+def sheet_setup_ops(applied_ops: list) -> list[str]:
+    """One loud line per applied write that changes how a layout PLOTS.
+
+    A module-level function beside `mismatches` and for the same reason: the regression has to
+    be catchable on a machine with no AutoCAD. Only `applied` ops, so a `cad_plan` dry run
+    does not warn about a change it did not make.
+    """
+    out: list[str] = []
+    for op in applied_ops:
+        if op.get("kind") != "modify" or op.get("object") not in recorder.NON_GRAPHICAL:
+            continue
+        if op.get("applied") is False:
+            continue
+        before, after = op.get("before") or {}, op.get("after") or {}
+        moved = [f"{k}: {before.get(k)!r} -> {after[k]!r}"
+                 for k in after if before.get(k) != after[k]]
+        if not moved:
+            continue
+        where = op.get("name") or f"handle {op.get('handle')}"
+        out.append(f"SHEET SETUP CHANGED on {where!r}: " + "; ".join(moved)
+                   + ". This changes how the sheet PLOTS, not what is drawn on it -- "
+                     "re-render before you trust it, and the change is undoable.")
+    return out
+
+
 def mismatches(applied_ops: list, reread_ops: list) -> list[dict]:
     """Properties the drawing does not hold the recorded value for. Invariant 1's teeth.
 
@@ -380,6 +405,13 @@ def cad_modify(session: Session, plan_id: str, code: str, plan_hash: str | None 
                         "recorded, so something changed it outside ops. The sidecar was "
                         "still written, so this is undoable.")
         ok = False
+    #: A sheet-setup write is announced, loudly and first. This is the README's second scar:
+    #: the plot routine answered the paper-size prompt with "", the default became Letter
+    #: after an OS reinstall, and every 36x24 sheet came back 11x8.5 with the plan missing --
+    #: while the plot SUCCEEDED. A change to the device, the media or the plot style table is
+    #: that same class of change, so it does not get to scroll past as one op among many.
+    for op in sheet_setup_ops(live.ops):
+        flags.insert(0, op)
     if check.flags:
         flags.append(f"cad_check now reports {len(check.flags)} problem(s)")
 

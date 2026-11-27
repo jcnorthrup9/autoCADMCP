@@ -52,6 +52,36 @@ ATTR = "attr."
 #: `create` specs we know how to build and, crucially, how to undo.
 CREATE_KINDS = ("Line", "LWPolyline", "MText", "Text", "Circle", "InsertBlock")
 
+#: Non-graphical objects `modify` will accept, and the only properties it will write on each.
+#:
+#: A table rather than an `if`, because the choice of properties is the guarantee. The rule:
+#: **the recorder writes a layout property only where `cad_check` would notice it going
+#: wrong.** `cadkit.sheet.GUARDED` is that list of watched properties, and
+#: `tests/test_recorder.py` asserts the two stay in step -- a new guarded property that is
+#: writable but unlisted here is a gap, and one listed here that nothing guards is a write
+#: this server cannot keep its promise about.
+#:
+#: Measured against AutoCAD 2025 on 2026-11-27, on a throwaway copy:
+#:
+#:   StyleSheet          writable, sticks, and dirties the document
+#:   ConfigName          writable
+#:   CanonicalMediaName  writable
+#:   PlotOrigin          READ-ONLY -- refused as a tuple and as a pt() variant alike
+#:
+#: So `cad_check`'s plot-origin finding is detect-only through this route and that is not an
+#: oversight. A nonzero plot origin is fixed in the page setup dialog, or by setting the media
+#: whose margins produce it. AutoCAD does refuse a plot style table that does not exist
+#: ("Invalid input") rather than silently taking it, which is rare enough in this codebase's
+#: experience to be worth writing down.
+NON_GRAPHICAL: dict = {
+    "AcDbLayout": ("StyleSheet", "ConfigName", "CanonicalMediaName"),
+}
+
+#: `cadkit.sheet` finding key -> the COM property it is read from. Shared with the test that
+#: keeps NON_GRAPHICAL honest.
+GUARDED_PROPERTY = {"ctb": "StyleSheet", "device": "ConfigName",
+                    "media": "CanonicalMediaName", "plot_origin": "PlotOrigin"}
+
 
 class Recorder:
     """Collects ops. `apply=False` is a dry run."""
@@ -99,11 +129,42 @@ class Recorder:
             value = pt(*value[:3]) if name != "Coordinates" else value
         retry(lambda: setattr(entity, name, value))
 
+    def _layer_of(self, entity: Any, object_name: str) -> str | None:
+        """The entity's layer, or None for an object that legitimately has none.
+
+        Not a blanket try/except: a graphical entity whose `Layer` read fails is a transient
+        COM rejection, and swallowing it would drop the one field that makes a delete on undo
+        safe. Only a class listed in `NON_GRAPHICAL` is allowed to have no layer -- an
+        `AcDbLayout` has `Handle` and `ObjectName` but raises `AttributeError` on `Layer`,
+        which is what used to make every sheet-setup property unwritable.
+        """
+        if object_name in NON_GRAPHICAL:
+            return None
+        return str(retry(lambda: entity.Layer))
+
     # -- the writer's API -----------------------------------------------------
     def modify(self, entity: Any, after: dict, **meta: Any) -> dict:
         """Record (and in apply mode make) a change to an existing entity."""
         handle = str(retry(lambda: entity.Handle))
-        layer = str(retry(lambda: entity.Layer))
+        object_name = str(retry(lambda: entity.ObjectName))
+        allowed = NON_GRAPHICAL.get(object_name)
+        if allowed is not None:
+            refused = sorted(set(after) - set(allowed))
+            if refused:
+                raise Refused(
+                    f"cannot write {', '.join(refused)} on a {object_name} (handle {handle}); "
+                    f"this server only writes {', '.join(allowed)} there, because those are "
+                    "the ones cad_check verifies afterwards. PlotOrigin in particular is "
+                    "read-only through COM -- set it in the page setup dialog.",
+                    handle=handle, object=object_name)
+        layer = self._layer_of(entity, object_name)
+        if allowed is not None and "name" not in meta:
+            #: A layout handle means nothing to a reader; its tab name does. Recorded as
+            #: metadata so the sidecar and `cad_modify`'s flag can both say which sheet.
+            try:
+                meta["name"] = str(retry(lambda: entity.Name))
+            except Exception:  # pragma: no cover - not every class has a Name
+                pass
         before = {name: self._read(entity, name) for name in after}
         normalised = {k: _plain(v) for k, v in after.items()}
 
@@ -112,7 +173,7 @@ class Recorder:
                 self._write(entity, name, value)
 
         op = Op.modify(handle, before, normalised, layer=layer,
-                       object=str(retry(lambda: entity.ObjectName)),
+                       object=object_name,
                        applied=bool(self.apply), **meta)
         self.ops.append(op)
         self._touched.add(handle)
