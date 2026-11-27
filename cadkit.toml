@@ -3,6 +3,6 @@
 [cadkit]
 # sheet_w = 36.0
 # sheet_h = 24.0
-# ctb = "acad.ctb"
+# ctb = "PJCPlot.ctb"
 # media_hint = "ARCH"
 # undo_ok_layers = ["D-DETAIL-LINE", "A-ANNO-NOTE"]

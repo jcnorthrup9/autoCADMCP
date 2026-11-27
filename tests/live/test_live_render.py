@@ -117,7 +117,7 @@ def test_a_model_window_crops_through_a_real_viewport(server, scratch_dwg):
     #: Ask the server where the viewport looks, then crop the middle of it. A snippet cannot
     #: `import`, so `viewport` is in the injected namespace -- which is the whole reason it is
     #: there: you have to know what a viewport covers before you can name a window it covers.
-    bounds = server.call("cad_query", {"dwg": scratch_dwg, "code": (
+    bounds = server.ok("cad_query", {"dwg": scratch_dwg, "code": (
         "out.expect('view')\n"
         "rows = state.harvest_dxf(doc)['VP']\n"
         "out.note('harvested %d viewport rows' % len(rows))\n"

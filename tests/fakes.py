@@ -114,7 +114,9 @@ class Layout:
         self.Block = Block(entities or [])
         self.ConfigName = plot.get("device", "DWG To PDF.pc3")
         self.CanonicalMediaName = plot.get("media", "ARCH_D_(36.00_x_24.00_Inches)")
-        self.StyleSheet = plot.get("ctb", "acad.ctb")
+        #: Defaults to the Config default, so a bare fake Layout is a CLEAN sheet and a test
+        #: that wants a ctb problem has to ask for one.
+        self.StyleSheet = plot.get("ctb", "PJCPlot.ctb")
         self.PlotOrigin = plot.get("origin", (0.0, 0.0))
 
 

@@ -1,6 +1,6 @@
 # Status — read this first
 
-Last updated **2026-11-25**. Written to be picked up cold by a session with no memory of
+Last updated **2026-11-27**. Written to be picked up cold by a session with no memory of
 building this.
 
 ## Where things stand
@@ -90,6 +90,45 @@ py -3.12 -m pytest -m live  # 29 more, against a running AutoCAD
 py -3.12 -m cadmcp          # the server, stdio
 ```
 
+And on 2026-11-27, **`Config.ctb` defaults to `PJCPlot.ctb`** — the house plot style — at
+the user's direction, settling the open question this file used to carry. The thing to know
+about it, because it is counter-intuitive and someone will want to undo it: **this default
+flags MORE sheets than `acad.ctb` did.** An ObjectDBX survey of the 44 Ajit deliverables that
+day, read off disk without opening anything:
+
+| plot style | plotted layouts |
+|---|---|
+| `acad.ctb` | 28 |
+| `PJCPlot.ctb` | 23 |
+
+So the old default agreed with a bare majority. The split is structured, not random: the
+sheets PJC drew — A4.x, A5.1, A6.1, CS, D1.x, E1.1, S1.x, S2.1 — are on `PJCPlot.ctb`, and
+the boilerplate notes sheets (A0.x, SN1.x, EN1.x), the whole plumbing set, the SD details and
+S4.1 are on `acad.ctb`. **S3.1 is `PJCPlot.ctb` on Lot 1 and `acad.ctb` on Lot 2** — one
+sheet, two lots, two plot styles, which no default that matched the majority would ever have
+shown you. A default is the standard, not the census.
+
+`cad_check` of `18-Ajit A4.1 - Prop. Floor Plans - Lot 1.dwg` now returns **PASS** where it
+used to carry two meaningless flags, which is confirmed in the live suite rather than claimed:
+`check_baseline` reads it through `Server.ok`, which raises on a refusal.
+
+Three things came out of making the change:
+
+* **`cadkit.sheet` had no offline tests at all.** The plot-style comparison, the `skip_layout`
+  fence and invariant 6's "no plotted layout" flag were only ever exercised live. New
+  `tests/test_sheet.py`, 10 cases, and it pins the inversion deliberately: a sheet on
+  `acad.ctb` IS a finding now.
+* **`docs/CONFIG.md` claimed `null` disables the `ctb` check. It never could.** TOML has no
+  null, and `Config.with_overrides` drops `None` on purpose so an unsupplied argument cannot
+  clear a configured value. The reachable spelling is `ctb = ""`, which works because
+  `cadkit.sheet` tests truthiness — the same way `media_hint` already did. Documented, and
+  the test that went looking for it is the reason it was found.
+* **A live test failed with `KeyError: 'rows'`.** A transient refusal mid-suite, and the
+  traceback named neither the tool nor the reason — the same illegibility fixed in the server
+  a day earlier, reappearing in the tests. `tests/stdio.Server.ok` is `call` plus "a refusal
+  is an error that says what refused it", now used by the plumbing reads. Kept separate from
+  `call` because `ok: False` is a legitimate answer some tests assert for.
+
 ## What is open
 
 ### 1. The push is blocked on auth
@@ -175,6 +214,13 @@ to zero bytes.
 - **Do not `print()` in `cadkit` or `cadmcp`.** stdout is the MCP transport.
   `tests/test_structural.py` will fail you.
 - **Do not turn off `require_plan`.** It exists for tests and defeats invariant 2.
+- **Do not lower the `ctb` default to match a drawing.** `PJCPlot.ctb` is the house plot
+  style, chosen on 2026-11-27 *knowing* it flags 28 of the Ajit job's plotted layouts and
+  clears 23. A flag there means "this sheet is not on the house plot style", which is a
+  statement about the sheet. A job that genuinely plots through something else says so in its
+  own `cadkit.toml`, and `ctb = ""` turns the check off entirely. Moving the shipped default
+  makes whichever sheet you are looking at the standard, which is how the Lot 1 / Lot 2 S3.1
+  disagreement stayed invisible.
 
 ## Where the charter was wrong
 
@@ -233,13 +279,6 @@ Nothing here is committed to; the push above comes first.
 - **The xlsx side**, which CHARTER §7 calls phase 4: 66 files use openpyxl and the four-guard
   write discipline is already documented in playbook §3. `openpyxl` is already an optional
   extra in `pyproject.toml`.
-- **A `cadkit.toml` for the Ajit job.** `cad_check` reports two problems on
-  `18-Ajit A4.1 - Prop. Floor Plans - Lot 1.dwg` that are almost certainly not problems: both
-  its layouts plot through **`PJCPlot.ctb`**, where `Config.ctb` defaults to `acad.ctb`. Other
-  sheets in the same job (A0.1, and the S3.1 in Downloads) really are on `acad.ctb`, so the
-  set is mixed and the default cannot be right for all of it. Settle which is correct and put
-  it in `<job>/cadkit.toml`; do not change the default to match one sheet. Until then, every
-  `cad_check` of an A4.x sheet carries two flags that mean nothing.
 - **CI**, if the repo ever reaches GitHub: `windows-latest`, 3.12, a plain `pytest` (which
   already excludes `live`). `pywin32` imports without AutoCAD, which is why no module
   dispatches COM at import time.

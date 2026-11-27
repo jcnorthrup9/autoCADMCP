@@ -17,7 +17,7 @@ def test_the_defaults_are_arch_d():
     assert (cfg.sheet_w, cfg.sheet_h) == (36.0, 24.0)
     assert cfg.plot_origin == (0.0, 0.0)
     assert cfg.title_block_at == (0.0, 0.0)
-    assert cfg.ctb == "acad.ctb"
+    assert cfg.ctb == "PJCPlot.ctb"
     assert cfg.require_locked_viewports is True
 
 

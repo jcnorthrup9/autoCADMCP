@@ -110,6 +110,23 @@ class Server:
             return json.loads(result["content"][0]["text"])
         return result.get("structuredContent") or result
 
+    def ok(self, name: str, arguments: dict | None = None) -> dict:
+        """`call`, but a payload that refused is an error that says what refused it.
+
+        Not folded into `call`: `ok: False` is a legitimate answer that some tests assert for
+        -- an unmet `out.expect` is invariant 6 working. This is for the many call sites that
+        only want the happy path and then index straight into `["rows"]`, where a refusal used
+        to surface as a bare `KeyError: 'rows'`. Seen for real against a live AutoCAD on
+        2026-11-27: a transient refusal mid-suite, and the traceback named neither the tool
+        nor the reason.
+        """
+        payload = self.call(name, arguments)
+        if payload.get("ok") is False or payload.get("refused"):
+            raise ServerError(
+                f"{name} refused: {payload.get('refused')!r}"
+                + (f"; flags={payload['flags']}" if payload.get("flags") else ""))
+        return payload
+
     def blocks(self, name: str, arguments: dict | None = None) -> list[dict]:
         return self.call_raw(name, arguments).get("content") or []
 

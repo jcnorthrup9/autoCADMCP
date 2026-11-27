@@ -58,7 +58,7 @@ def ready(acad, server, scratch_dwg):
     from cadkit import com
 
     assert server.call("cad_get_skill")["ok"] is True
-    found = server.call("cad_query", {"code": FIND_TEXT, "dwg": scratch_dwg, "limit": 5})
+    found = server.ok("cad_query", {"code": FIND_TEXT, "dwg": scratch_dwg, "limit": 5})
     if not found["rows"]:
         pytest.skip("no model-space text in the scratch drawing")
     row = found["rows"][0]
@@ -77,12 +77,15 @@ def ready(acad, server, scratch_dwg):
 def check_baseline(server, scratch_dwg):
     """The sheet problems that were there before this test touched anything.
 
-    This A4.x sheet plots through `PJCPlot.ctb` where `Config.ctb` defaults to `acad.ctb`, so
-    `cad_check` reports two problems on a perfectly good drawing. Asserting PASS would make
-    these tests a check on one job's plot-style convention; what they should assert is that a
-    write introduced NO NEW problem.
+A baseline rather than an assertion of PASS, on purpose: what these tests are entitled
+    to assert is that a write introduced **no new** problem, not that the drawing was clean to
+    begin with. Which sheets are clean is a property of the job and of `Config`, and it has
+    already moved once -- until 2026-11-27 `Config.ctb` defaulted to `acad.ctb` and this A4.x
+    sheet failed it twice, for plotting through the house `PJCPlot.ctb`. Asserting PASS would
+    have made the write tests fail on a plot-style default change, which is not what they are
+    for.
     """
-    return set(server.call("cad_check", {"dwg": scratch_dwg})["flags"])
+    return set(server.ok("cad_check", {"dwg": scratch_dwg})["flags"])
 
 
 # ------------------------------------------------------------------ the plan
@@ -98,7 +101,7 @@ def test_a_plan_writes_nothing(server, scratch_dwg, ready):
     assert planned["ops"][0]["applied"] is False, "a plan that applied anything is not a plan"
 
     #: And the drawing is untouched: read the text back independently.
-    after = server.call("cad_query", {"code": FIND_TEXT, "dwg": scratch_dwg, "limit": 5})
+    after = server.ok("cad_query", {"code": FIND_TEXT, "dwg": scratch_dwg, "limit": 5})
     same = [r for r in after["rows"] if r["handle"] == ready["handle"]][0]
     assert same["raw"] == ready["raw"], "cad_plan modified the drawing"
 
@@ -172,13 +175,13 @@ def test_plan_modify_undo_returns_the_drawing_to_where_it_started(
     assert not applied["verify"]["unrecorded"]
     assert "SIDECAR INCOMPLETE" not in " ".join(applied["flags"])
 
-    #: No NEW sheet problem. This sheet already fails the default `acad.ctb` expectation.
+    #: No NEW sheet problem -- see `check_baseline` for why it is a diff and not a PASS.
     sheet_check = applied["verify"]["sheet_check"]
     new_problems = set() if sheet_check == "PASS" else set(sheet_check) - check_baseline
     assert not new_problems, new_problems
 
     #: It really changed, read back independently of the tool that changed it.
-    mid = server.call("cad_query", {"code": FIND_TEXT, "dwg": scratch_dwg, "limit": 40})
+    mid = server.ok("cad_query", {"code": FIND_TEXT, "dwg": scratch_dwg, "limit": 40})
     now = [r for r in mid["rows"] if r["handle"] == handle][0]
     assert now["raw"] == original + MARKER
 
@@ -186,18 +189,18 @@ def test_plan_modify_undo_returns_the_drawing_to_where_it_started(
     dry = server.call("cad_undo", {"op_id": applied["op_id"], "dwg": scratch_dwg})
     assert dry["ok"] is True, dry.get("refused")
     assert dry["dry"] is True
-    still = server.call("cad_query", {"code": FIND_TEXT, "dwg": scratch_dwg, "limit": 40})
+    still = server.ok("cad_query", {"code": FIND_TEXT, "dwg": scratch_dwg, "limit": 40})
     assert [r for r in still["rows"] if r["handle"] == handle][0]["raw"] == original + MARKER
 
     undone = server.call("cad_undo", {"op_id": applied["op_id"], "dry": False,
                                       "dwg": scratch_dwg})
     assert undone["ok"] is True, undone.get("refused")
 
-    back = server.call("cad_query", {"code": FIND_TEXT, "dwg": scratch_dwg, "limit": 40})
+    back = server.ok("cad_query", {"code": FIND_TEXT, "dwg": scratch_dwg, "limit": 40})
     assert [r for r in back["rows"] if r["handle"] == handle][0]["raw"] == original, (
         "the undo did not restore the original text")
 
-    assert set(server.call("cad_check", {"dwg": scratch_dwg})["flags"]) == check_baseline
+    assert set(server.ok("cad_check", {"dwg": scratch_dwg})["flags"]) == check_baseline
 
 
 def test_a_plan_cannot_be_claimed_twice(server, scratch_dwg, ready):
@@ -218,7 +221,7 @@ def test_a_plan_cannot_be_claimed_twice(server, scratch_dwg, ready):
     finally:
         server.call("cad_undo", {"op_id": first["op_id"], "dry": False, "dwg": scratch_dwg})
 
-    back = server.call("cad_query", {"code": FIND_TEXT, "dwg": scratch_dwg, "limit": 40})
+    back = server.ok("cad_query", {"code": FIND_TEXT, "dwg": scratch_dwg, "limit": 40})
     assert [r for r in back["rows"] if r["handle"] == handle][0]["raw"] == original
 
 
@@ -240,11 +243,11 @@ def test_an_undo_is_itself_undoable(server, scratch_dwg, ready):
     redone = server.call("cad_undo", {"op_id": undone["op_id"], "dry": False,
                                       "dwg": scratch_dwg})
     assert redone["ok"] is True, redone.get("refused")
-    mid = server.call("cad_query", {"code": FIND_TEXT, "dwg": scratch_dwg, "limit": 40})
+    mid = server.ok("cad_query", {"code": FIND_TEXT, "dwg": scratch_dwg, "limit": 40})
     assert [r for r in mid["rows"] if r["handle"] == handle][0]["raw"] == original + MARKER
 
     server.call("cad_undo", {"op_id": redone["op_id"], "dry": False, "dwg": scratch_dwg})
-    back = server.call("cad_query", {"code": FIND_TEXT, "dwg": scratch_dwg, "limit": 40})
+    back = server.ok("cad_query", {"code": FIND_TEXT, "dwg": scratch_dwg, "limit": 40})
     assert [r for r in back["rows"] if r["handle"] == handle][0]["raw"] == original
 
 

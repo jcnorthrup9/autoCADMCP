@@ -91,7 +91,7 @@ it will not guess one.
 ## Tests
 
 ```
-py -3.12 -m pytest              # 397 tests, no AutoCAD needed
+py -3.12 -m pytest              # 407 tests, no AutoCAD needed
 py -3.12 -m pytest -m live      # 29 more: needs AutoCAD running. Opens its OWN
                                 # throwaway copy of a sheet and closes it unsaved,
                                 # so whatever you have open is left alone.
@@ -104,10 +104,12 @@ transport), and `test_no_save.py` asserts invariant 8 structurally.
 
 ## Status
 
-Early, and working. 317 tests pass; the server has been driven over stdio and verified
-read-only against a live AutoCAD session. The kernel extraction is the solid part; the
-plan/modify/undo recorder is new design rather than extraction, and should be expected to
-change once real writers run through it.
+Early, and working. 407 tests pass with no AutoCAD, and 29 more drive the server over stdio
+against a real session — including plan/modify/undo round trips on a throwaway copy of a real
+sheet, which is what the recorder needed before it could be believed. The kernel extraction is
+the solid part. `cad_check`'s expectations are PJC's: the plot-style default is
+`PJCPlot.ctb`, and it is the house standard rather than the commonest value in any one job, so
+expect it to have opinions about sheets that plot through something else.
 
 **[docs/STATUS.md](docs/STATUS.md) is the file to read first** — what is built, what is still
 open, and where the charter turned out to be wrong.

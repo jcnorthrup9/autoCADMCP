@@ -57,9 +57,35 @@ fails, which is the discrimination that matters.
 |---|---|---|
 | `plot_origin` | `(0.0, 0.0)` | a nonzero origin silently shifts everything that plots |
 | `title_block_at` | `(0.0, 0.0)` | |
-| `ctb` | `"acad.ctb"` | `null` disables the check |
+| `ctb` | `"PJCPlot.ctb"` | the house plot style. `ctb = ""` disables the check -- **not** `null`, which TOML has no spelling for. It is the standard rather than the majority: see [the note below](#why-the-ctb-default-flags-more-than-it-clears) |
 | `media_hint` | `"ARCH"` | matched case-insensitively **as a substring** of `CanonicalMediaName`, so it accepts `ARCH_full_bleed_D_(24.00_x_36.00_Inches)` and rejects `Letter`. Empty disables the check. |
 | `require_locked_viewports` | `true` | an unlocked viewport silently reframes the sheet on the next pan |
+
+#### Why the `ctb` default flags more than it clears
+
+`PJCPlot.ctb` is the house plot style, and this default was set to it on 2026-11-27 at the
+user's direction. It is worth being explicit that this makes `cad_check` **noisier**, not
+quieter. An ObjectDBX survey of the 44 Ajit deliverables that day:
+
+| plot style | plotted layouts |
+|---|---|
+| `acad.ctb` | 28 |
+| `PJCPlot.ctb` | 23 |
+
+(Plus one `monochrome.ctb`, on a `LIBRARY REVIEW 2` layout that `skip_layout` already
+excludes -- which is the fence working.)
+
+So the previous `acad.ctb` default agreed with a bare majority of the set. The split is not
+noise, though: the sheets PJC drew -- A4.x, A5.1, A6.1, CS, D1.x, E1.1, S1.x, S2.1 -- are on
+`PJCPlot.ctb`, while the boilerplate notes sheets (A0.x, SN1.x, EN1.x), the whole plumbing
+set, the SD foundation/framing details and S4.1 are on `acad.ctb`. And **S3.1 is `PJCPlot.ctb`
+on Lot 1 and `acad.ctb` on Lot 2** -- the same sheet, two lots, two plot styles. That is
+exactly the drift a standing invariant exists to surface, and it is invisible while the
+default matches whichever sheet you happen to be looking at.
+
+A flag here means "this sheet is not on the house plot style", which is a statement about the
+sheet. If a particular job genuinely plots through something else, that job says so in its own
+`cadkit.toml`; the fix is never to lower the shipped default to match one drawing.
 
 ### Fences
 
@@ -114,7 +140,7 @@ scripts and belong as arguments.
 [cadkit]
 sheet_w = 36.0
 sheet_h = 24.0
-ctb = "acad.ctb"
+ctb = "PJCPlot.ctb"
 media_hint = "ARCH"
 undo_ok_layers = ["D-DETAIL-LINE", "A-ANNO-NOTE"]
 skip_layout = "LIBRARY|REVIEW|DRAFTS|^Layout\\d*$"

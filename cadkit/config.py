@@ -38,8 +38,19 @@ class Config:
     plot_origin: tuple[float, float] = (0.0, 0.0)
     #: Required title-block insertion point.
     title_block_at: tuple[float, float] = (0.0, 0.0)
-    #: Plot style table. None disables the check.
-    ctb: str | None = "acad.ctb"
+    #: Plot style table. Empty (or None) disables the check -- a job writes `ctb = ""`,
+    #: since TOML has no null and `with_overrides` drops None on purpose.
+    #:
+    #: PJCPlot.ctb is the house plot style, set as the default on 2026-11-27. It is the
+    #: *standard*, not the majority: an ObjectDBX survey of the 44 Ajit deliverables that day
+    #: found 23 plotted layouts on PJCPlot.ctb and 28 on acad.ctb, so this default makes
+    #: `cad_check` flag MORE sheets than `acad.ctb` did, not fewer. That is the point. The
+    #: split is not random -- the sheets PJC drew (A4/A5/A6/CS/D1/E1/S1/S2) are on PJCPlot,
+    #: the boilerplate notes sheets (A0.x/SN1.x/EN1.x), the plumbing set, the SD details and
+    #: S4.1 are on acad -- and S3.1 is PJCPlot on Lot 1 and acad on Lot 2, which is the kind
+    #: of drift a flag is for. A job that really plots through something else says so in its
+    #: own `cadkit.toml` rather than lowering this.
+    ctb: str | None = "PJCPlot.ctb"
     #: Expected canonical media name fragment, matched case-insensitively against
     #: `Layout.CanonicalMediaName`. This is invariant 3's teeth: after the 2026-11-12 OS
     #: reinstall the DWG-To-PDF default became Letter and every 36x24 render came back
