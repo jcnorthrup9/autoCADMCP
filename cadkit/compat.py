@@ -16,6 +16,14 @@ output, so the compat surface keeps pointing at it. New code uses `Paths.scratch
 scripts are CLIs whose stdout is a human's terminal, and keeping it byte-identical is the whole
 point of a shim.
 
+**`get_doc` returns None again.** `cadkit.com.get_doc` refuses when the drawing is not open,
+and for the server that is right -- 50 of these scripts answer it with
+`assert d, "open it first"`, so the refusal says the same thing once and says it better. But
+about 85 of them answer it with `if d is None:` and a *fallback*, usually opening the file
+through ObjectDBX instead, which is how a script works on a drawing that is not loaded. A
+refusal makes that branch unreachable and turns a working script into a traceback. Restoring
+the None is this module's job precisely because it is the only place that may differ.
+
 `cadkit.paths` still refuses to derive the job root from `__file__`, so the shim passes it in:
 the shim knows where it is, because it genuinely does sit two levels inside the job.
 """
@@ -24,8 +32,9 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from .com import (acad, find_doc, get_doc, layout_viewports, plotted_layouts, pt,
+from .com import (acad, find_doc, layout_viewports, plotted_layouts, pt,
                   real_viewports, regen, retry, robust, walk_block)
+from . import com as _com
 from .config import load as load_config
 from .log import get_logger
 from .paths import Paths
@@ -77,6 +86,25 @@ def _require_bound() -> Paths:
 
 
 # ------------------------------------------------------------------ e11lib's surface
+def get_doc(path: str, open_if_needed: bool = True, app: Any = None) -> Any:
+    """`e11lib.get_doc`, including the None that `cadkit.com.get_doc` refuses to return.
+
+    The library wants a refusal: a silent None followed by `doc.ModelSpace` is an
+    `AttributeError` fifty lines later, pointing at the wrong thing. But these scripts were
+    written against the None, and ~85 of them branch on it to fall back to ObjectDBX, which
+    is the whole mechanism by which they read a drawing that is not open. Breaking that is not
+    a migration, so the compat surface keeps the old contract and `cadkit` keeps the new one.
+
+    Only the not-open case differs. Everything else -- a missing file, a failed open, the
+    basename ambiguity PLAYBOOK 19 records -- still raises, because the source raised too.
+    """
+    if not open_if_needed:
+        #: Deliberately not try/except around com.get_doc: that would also swallow "no such
+        #: drawing", which e11lib did NOT swallow. And `_com.find_doc`, not the `find_doc`
+        #: this module imported, so that the application is resolved by `cadkit.com` -- one
+        #: place, patchable, and never a second `GetActiveObject` from here.
+        return _com.find_doc(path, app=app)
+    return _com.get_doc(path, open_if_needed=True, app=app)
 def snapshot(doc: Any, tag: str) -> list:
     """`e11lib.snapshot`: viewport geometry, written to `vpsnap_<tag>.json` in SCRATCH.
 
