@@ -61,6 +61,31 @@ fails, which is the discrimination that matters.
 | `media_hint` | `"ARCH"` | matched case-insensitively **as a substring** of `CanonicalMediaName`, so it accepts `ARCH_full_bleed_D_(24.00_x_36.00_Inches)` and rejects `Letter`. Empty disables the check. |
 | `require_locked_viewports` | `true` | an unlocked viewport silently reframes the sheet on the next pan |
 
+#### Which of these `cad_modify` can repair
+
+A finding is only half an answer if nothing can act on it. Measured against AutoCAD 2025 on
+2026-11-27, on a throwaway copy of a real sheet:
+
+| finding | repairable | how |
+|---|---|---|
+| `ctb` | yes | `StyleSheet` is writable, sticks, and dirties the document |
+| `device` | yes | `ConfigName` |
+| `media` | yes | `CanonicalMediaName` |
+| `title_block` | yes | it is an ordinary entity; it always was |
+| `plot_origin` | **no** | `PlotOrigin` is read-only over COM -- refused as a tuple and as a point variant alike |
+
+So the plot-origin finding is detect-only, and that is a property of AutoCAD rather than an
+oversight here. Fix it in the page setup dialog, or by setting the media whose margins produce
+it. `cadmcp.recorder.NON_GRAPHICAL` is the table of what a layout write may touch, and
+`GUARDED_PROPERTY` ties it to these finding keys so a newly guarded writable property cannot
+quietly go unlisted.
+
+Writes of this class are **announced**: `cad_modify` puts one line per applied sheet-setup
+change at the front of its flags, naming the layout, the property and both values. A change to
+the device, the media or the plot style table is the same class of change as the empty
+paper-size answer that sent every 36x24 sheet to Letter, and it does not get to scroll past as
+one op among many.
+
 #### Why the `ctb` default flags more than it clears
 
 `PJCPlot.ctb` is the house plot style, and this default was set to it on 2026-11-27 at the

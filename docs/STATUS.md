@@ -79,13 +79,13 @@ real sheet, and a plot style that does keep colour keeps it.
 |---|---|
 | Location | `D:\20_Experiments\autoCADMCP` |
 | Remote | `jcnorthrup9/autoCADMCP` — exists, empty, **nothing pushed** |
-| Branch | `main`, 15 commits |
-| Tests | **397 passing** with no AutoCAD, plus **29 live** (`pytest -m live`) |
+| Branch | `main`, 17 commits |
+| Tests | **420 passing** with no AutoCAD, plus **29 live** (`pytest -m live`) |
 | Install | `py -3.12 -m pip install -e .` — already done on this machine |
-| Verified live | `cadkit` yes (read-only, 6 drawings, 2026-11-18). **The server over stdio: only as far as a correct "AutoCAD is not running"** — acad.exe was down on 2026-11-25 |
+| Verified live | `cadkit` (read-only, 6 drawings, 2026-11-18) and **the server over stdio, 2026-11-27** — the 29 `-m live` tests drive it against a running AutoCAD 2025 and a throwaway copy of a real sheet, reads and writes both |
 
 ```
-py -3.12 -m pytest          # 397 tests, no AutoCAD needed
+py -3.12 -m pytest          # 420 tests, no AutoCAD needed
 py -3.12 -m pytest -m live  # 29 more, against a running AutoCAD
 py -3.12 -m cadmcp          # the server, stdio
 ```
@@ -128,6 +128,27 @@ Three things came out of making the change:
   a day earlier, reappearing in the tests. `tests/stdio.Server.ok` is `call` plus "a refusal
   is an error that says what refused it", now used by the plumbing reads. Kept separate from
   `call` because `ok: False` is a legitimate answer some tests assert for.
+
+And on 2026-11-27, last: **`cad_check`'s sheet findings are fixable.** `Recorder.modify` read
+`entity.Layer` unconditionally. An `AcDbLayout` has `Handle` and `ObjectName` but raises
+`AttributeError` on `Layer`, so every `ops.modify(layout, ...)` raised -- the server could tell
+you a sheet plotted through the wrong plot style and could not repair it. Measured against
+AutoCAD 2025 on a throwaway copy of 18-Ajit S3.1 Lot 2: `StyleSheet`, `ConfigName` and
+`CanonicalMediaName` are writable and stick; **`PlotOrigin` is read-only** -- refused as a
+tuple and as a point variant alike -- so that one finding is detect-only, which is AutoCAD's
+property and not an oversight. `HandleToObject` round-trips a layout handle, so `cad_undo`
+replays these unchanged. Of the five sheet invariants, three are repairable through this route, the title
+block already was (it is an ordinary entity), and plot origin structurally is not; the table is in
+[CONFIG.md](CONFIG.md#which-of-these-cad_modify-can-repair).
+
+`recorder.NON_GRAPHICAL` is a table rather than an `if` because the choice of properties IS the
+guarantee: a layout property is writable here only where `cad_check` would notice it going
+wrong, and `GUARDED_PROPERTY` ties it to `cadkit.sheet.GUARDED` so the tests fail if the two
+drift. Anything else on a layout is refused by name, before any write, with the allowed set in
+the message. And the write is **announced** -- `server.sheet_setup_ops` puts one line per
+applied sheet-setup change at the front of `cad_modify`'s flags, naming the layout, the
+property and both values, because a change to the device, the media or the plot style table is
+the same class of change as the empty paper-size answer that sent every 36x24 sheet to Letter.
 
 ## What is open
 
