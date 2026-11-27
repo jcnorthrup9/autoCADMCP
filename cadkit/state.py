@@ -33,8 +33,15 @@ _DEFAULT = Config()
 LAYOUT_CODES = (10, 11, 12, 13, 14, 15, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
                 70, 72, 73, 74, 140, 141, 147, 148, 149)
 #: Viewport codes. 12 + 17 is the model-space centre; 45/41 is the scale; 69 == 1 marks the
-#: layout's own pseudo-viewport.
-VIEWPORT_CODES = (10, 12, 17, 40, 41, 45, 69, 90)
+#: layout's own pseudo-viewport. See `cadkit.viewport`, which is what reads them.
+#:
+#: **5 is deliberately first.** `parse_dxf` splits entities on a repeat of the first code it
+#: sees, so keying that on the handle -- unique per entity, present on every one -- is safer
+#: than keying it on a geometry code. 410 is the owning layout's name, without which a
+#: harvest of every viewport in the drawing cannot say which sheet any of them is on. 16 and
+#: 51 are the view direction and twist: a crop in model coordinates is only meaningful on an
+#: untwisted plan view, and `cadkit.viewport` refuses the rest rather than mapping them.
+VIEWPORT_CODES = (5, 410, 10, 12, 16, 17, 40, 41, 45, 51, 69, 90)
 
 GUARDED = ("plot_origin", "device", "media", "ctb", "title_block")
 

@@ -33,17 +33,28 @@ The read-only live verification on 2026-11-18 was done through `cadkit` directly
 thread. That is why it passed and the server still could not talk to AutoCAD: **a live check
 has to go through `cadmcp`, over stdio, or it does not cover the thread the tools run on.**
 
+And on 2026-11-27: **`cad_render` crops by model coordinates** — `model_window=[x0,y0,x1,y1]`
+finds the viewport whose view covers the window, converts, and plots that viewport's layout.
+`render_m.py` is ported into `cadkit/viewport.py` as pure arithmetic over a harvested DXF row,
+including its load-bearing correction (the model point at a viewport's paper centre is DXF 17
+**plus** DXF 12; the scale is 45/41). Four things the source got away with are now refusals:
+it matched the window's *centre* against the view, so a window hanging off the edge cropped
+silently wrong; it took `cands[0]` where two viewports covered the same area; and it looked at
+neither the view twist (DXF 51) nor the view direction (DXF 16), under either of which a
+model-space rectangle is not a paper-space rectangle. `VIEWPORT_CODES` gained 5, 410, 16 and
+51 to make that possible — the harvest could not previously say which sheet a viewport was on.
+
 | | |
 |---|---|
 | Location | `D:\20_Experiments\autoCADMCP` |
 | Remote | `jcnorthrup9/autoCADMCP` — exists, empty, **nothing pushed** |
-| Branch | `main`, 11 commits |
-| Tests | **342 passing**, none needing AutoCAD |
+| Branch | `main`, 12 commits |
+| Tests | **371 passing**, none needing AutoCAD |
 | Install | `py -3.12 -m pip install -e .` — already done on this machine |
 | Verified live | `cadkit` yes (read-only, 6 drawings, 2026-11-18). **The server over stdio: only as far as a correct "AutoCAD is not running"** — acad.exe was down on 2026-11-25 |
 
 ```
-py -3.12 -m pytest          # 342 tests, no AutoCAD needed
+py -3.12 -m pytest          # 371 tests, no AutoCAD needed
 py -3.12 -m cadmcp          # the server, stdio
 ```
 
@@ -163,9 +174,6 @@ Nothing here is committed to; the two open items above come first.
   the tests do not. **Drive it through `cadmcp` over stdio, not by importing `cadkit`** — the
   CoInitialize bug survived a live check precisely because the check went in the side door.
   A `cad_render` with a real plot is also the only way to see the image block on the wire.
-- **The `model_window` path for `cad_render`.** `render_m.py` in the job folder crops by model
-  coordinates through whichever viewport covers them, including the load-bearing correction
-  that a viewport's model centre is DXF 12 **plus** DXF 17 and its scale is 45/41. Not ported.
 - **The xlsx side**, which CHARTER §7 calls phase 4: 66 files use openpyxl and the four-guard
   write discipline is already documented in playbook §3. `openpyxl` is already an optional
   extra in `pyproject.toml`.

@@ -219,3 +219,61 @@ def test_no_attachment_unless_asked(tmp_path, arch_d, monkeypatch):
                         lambda *a, **k: {"pdf": arch_d, "layout": "S3.1"})
     out = render.render(object(), str(tmp_path), attach=False)
     assert "attach" not in out
+
+
+# ------------------------------------------------------------------ the model window
+def _vp_row(**over) -> dict:
+    """The same 1:48 viewport `tests/test_viewport.py` uses, as a harvest row."""
+    base = {"5": "2A7", "410": "S3.1", "10": [18.0, 12.0, 0.0],
+            "12": [900.0, 450.0, 0.0], "17": [100.0, 50.0, 0.0],
+            "40": 4.0, "41": 4.0, "45": 192.0, "69": 2}
+    base.update(over)
+    return base
+
+
+def test_a_model_window_becomes_a_paper_window_and_names_its_viewport(monkeypatch):
+    monkeypatch.setattr("cadkit.state.harvest_dxf", lambda doc, scratch=None: {
+        "VP": [_vp_row(**{"69": 1}), _vp_row()]})
+
+    out = render.resolve_model_window(object(), [952.0, 452.0, 1048.0, 548.0])
+
+    assert out["paper_window"] == [17.0, 11.0, 19.0, 13.0]
+    assert out["layout"] == "S3.1", "the covering viewport decides the sheet"
+    assert out["through"]["handle"] == "2A7"
+    assert out["viewports_harvested"] == 2, "including the pseudo-viewport it then dropped"
+
+
+def test_an_empty_harvest_is_a_failed_harvest_not_an_empty_drawing(monkeypatch):
+    monkeypatch.setattr("cadkit.state.harvest_dxf", lambda doc, scratch=None: {"VP": []})
+
+    with pytest.raises(render.Refused, match="failed harvest"):
+        render.resolve_model_window(object(), [0.0, 0.0, 1.0, 1.0])
+
+
+def test_the_model_window_overrides_the_layout_it_was_given(tmp_path, arch_d, monkeypatch):
+    """A paper window from one sheet's viewport is meaningless on another, so the covering
+    viewport's layout wins -- and silently plotting the asked-for one would crop the right
+    inches of the wrong drawing."""
+    monkeypatch.setattr("cadkit.state.harvest_dxf",
+                        lambda doc, scratch=None: {"VP": [_vp_row()]})
+    seen: dict = {}
+
+    def fake_plot(doc, out_dir, layout=None, **kw):
+        seen["layout"] = layout
+        return {"pdf": arch_d, "layout": layout or "?"}
+
+    monkeypatch.setattr(render, "plot_to_pdf", fake_plot)
+    out = render.render(object(), str(tmp_path),
+                        model_window=[952.0, 452.0, 1048.0, 548.0])
+
+    assert seen["layout"] == "S3.1"
+    assert out["paper_window"] == [17.0, 11.0, 19.0, 13.0]
+    assert out["model_window"] == [952.0, 452.0, 1048.0, 548.0]
+    assert out["through"]["handle"] == "2A7"
+    assert out["dpi"] == Config().dpi_crop, "a window is a crop, so it gets crop dpi"
+
+
+def test_both_windows_at_once_is_refused(tmp_path):
+    with pytest.raises(render.Refused, match="not both"):
+        render.render(object(), str(tmp_path), model_window=[0.0, 0.0, 1.0, 1.0],
+                      paper_window=[0.0, 0.0, 1.0, 1.0])

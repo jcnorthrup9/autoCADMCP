@@ -186,13 +186,21 @@ async def cad_undo(op_id: str | None = None, sidecar: str | None = None,
 async def cad_render(dwg: str | None = None, layout: str | None = None,
                      paper_window: list[float] | None = None, dpi: int | None = None,
                      media: str | None = None, measure_ink: bool = False,
-                     attach: bool = True) -> list[dict | Image]:
+                     attach: bool = True,
+                     model_window: list[float] | None = None) -> list[dict | Image]:
     """Plot a layout and HAND YOU THE PICTURE, having asserted the page size first. LOOK AT
     IT -- geometry narrows a shortlist, a picture decides.
 
     A plot can succeed, produce a file, and be the wrong size: answering the paper prompt with
     a default once turned every 36x24 sheet into Letter with the plan missing, for days. Every
     output filename is unique, so a guard can never measure a previous run's picture.
+
+    `model_window` is `[x0, y0, x1, y1]` in MODEL coordinates -- use it to look at a place in
+    the drawing ("the stair at grid C/4") rather than a place on the paper. It finds the
+    viewport whose view covers the whole window, converts, and plots THAT viewport's layout,
+    so do not also pass `layout` unless you need it to break a tie between two viewports that
+    both cover the window; passing `paper_window` as well is refused, as the two are different
+    coordinate systems. The reply names the viewport it went through.
 
     `paper_window` is `[x0, y0, x1, y1]` in sheet inches from the BOTTOM-LEFT. Pass
     `measure_ink=true` to count ink rather than trusting a bounding box -- bounding boxes lie
@@ -206,7 +214,8 @@ async def cad_render(dwg: str | None = None, layout: str | None = None,
     `paper_window` instead of re-rendering the whole sheet. `attach=false` skips the image.
     """
     payload = await _run(srv.cad_render, dwg=dwg, layout=layout, paper_window=paper_window,
-                         dpi=dpi, media=media, measure_ink=measure_ink, attach=attach)
+                         dpi=dpi, media=media, measure_ink=measure_ink, attach=attach,
+                         model_window=model_window)
     return [payload, *_image_blocks(payload)]
 
 

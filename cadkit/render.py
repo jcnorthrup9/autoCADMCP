@@ -248,23 +248,76 @@ def plot_to_pdf(doc: Any, out_dir: str, layout: str | None = None,
             "page_size_in": [round(size[0], 3), round(size[1], 3)], "asserted": True}
 
 
+def resolve_model_window(doc: Any, model_window: tuple | list,
+                         layout: str | None = None, scratch: str | None = None) -> dict:
+    """A model-space window as the sheet-inch window to crop, and the viewport it came through.
+
+    This is the harvesting half of `cadkit.viewport`: the geometry a crop needs is not on the
+    COM object (PLAYBOOK 5b), so it comes from an AutoLISP `entget` pass over every viewport
+    in the drawing. `cadkit.lisp` writes a sentinel, so a harvest cut short is a refusal
+    rather than a viewport that looks believable.
+
+    Returns the `paper_window`, the `layout` it is on -- which the caller must plot, because a
+    paper window means nothing on the wrong sheet -- and `through`, naming the viewport, so a
+    crop that came out wrong can be traced to the view it was taken through.
+    """
+    from . import viewport as vp
+    from .state import harvest_dxf
+
+    rows = harvest_dxf(doc, scratch=scratch).get("VP", [])
+    if not rows:
+        raise Refused(
+            "the viewport harvest came back empty, so there is nothing to map model "
+            "coordinates through. This is a failed harvest, not a drawing without viewports.",
+            model_window=list(model_window))
+    view = vp.pick(vp.views(rows), model_window, layout=layout)
+    return {"paper_window": view.paper_window(model_window),
+            "layout": view.layout,
+            "model_window": list(vp.normalise(model_window)),
+            "through": {"handle": view.handle, "layout": view.layout,
+                        "scale": view.scale, "describes": view.describe(),
+                        "model_bounds": [round(b, 4) for b in view.model_bounds]},
+            "viewports_harvested": len(rows)}
+
+
 def render(doc: Any, out_dir: str, layout: str | None = None,
            paper_window: tuple | list | None = None, dpi: int | None = None,
            media: str | None = None, measure_ink: bool = False,
            cfg: Config | None = None, stem: str = "render",
-           attach: bool = False) -> dict:
+           attach: bool = False, model_window: tuple | list | None = None) -> dict:
     """Plot, assert the paper, rasterize to a unique PNG, optionally measure the ink.
 
     `attach=True` also writes the send-sized copy described by `attachment`, under
     `out["attach"]`. The ink is measured on the full raster first, never on the copy.
+
+    `model_window` crops by MODEL coordinates, through the viewport that shows them, and
+    picks the layout itself -- a paper window derived from one sheet's viewport is meaningless
+    on another, so letting a caller name both and disagree would be a bug.
     """
     cfg = cfg or _DEFAULT
+    mapped: dict | None = None
+    if model_window is not None:
+        if paper_window is not None:
+            raise Refused(
+                "pass model_window or paper_window, not both: they are two different "
+                "coordinate systems and nothing can reconcile them for you.",
+                model_window=list(model_window), paper_window=list(paper_window))
+        mapped = resolve_model_window(doc, model_window, layout=layout, scratch=out_dir)
+        paper_window = mapped["paper_window"]
+        #: The covering viewport decides the sheet. Plotting any other one would crop the
+        #: right inches of the wrong drawing, which is PLAYBOOK 23 with extra steps.
+        layout = mapped["layout"]
+
     out = plot_to_pdf(doc, out_dir, layout=layout, media=media, cfg=cfg, stem=stem)
     use_dpi = int(dpi or (cfg.dpi_crop if paper_window else cfg.dpi_full))
     png = os.path.join(out_dir, unique_name(stem, "png"))
     rasterize(out["pdf"], png, dpi=use_dpi, crop=paper_window)
     out.update({"png": png, "dpi": use_dpi,
                 "paper_window": list(paper_window) if paper_window else None})
+    if mapped is not None:
+        out["model_window"] = mapped["model_window"]
+        out["through"] = mapped["through"]
+        out["viewports_harvested"] = mapped["viewports_harvested"]
     if measure_ink:
         out.update(is_clear(png))
     if attach:

@@ -117,7 +117,9 @@ def test_the_render_publishes_no_output_schema(client):
     client.send("tools/list")
     by_name = {t["name"]: t for t in client.read()["result"]["tools"]}
     assert "outputSchema" not in by_name["cad_render"]
-    assert "attach" in by_name["cad_render"]["inputSchema"]["properties"]
+    props = by_name["cad_render"]["inputSchema"]["properties"]
+    assert "attach" in props
+    assert "model_window" in props, "the two crop coordinate systems are both on the wire"
 
 
 def test_the_render_description_tells_the_model_to_look(client):

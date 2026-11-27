@@ -435,7 +435,7 @@ def _find_sidecar(sidecar_dir: str, op_id: str | None) -> str:
 def cad_render(session: Session, dwg: str | None = None, layout: str | None = None,
                paper_window: list | None = None, dpi: int | None = None,
                media: str | None = None, measure_ink: bool = False,
-               attach: bool = True) -> dict:
+               attach: bool = True, model_window: list | None = None) -> dict:
     """Plot a layout to PNG and prove the page size. Invariant 3.
 
     `attach` only prepares the send-sized copy and says whether it may be sent; the adapter in
@@ -445,8 +445,14 @@ def cad_render(session: Session, dwg: str | None = None, layout: str | None = No
     doc = session.doc(dwg)
     out = rnd.render(doc, session.paths.scratch, layout=layout,
                      paper_window=paper_window, dpi=dpi, media=media,
-                     measure_ink=measure_ink, cfg=session.cfg, attach=attach)
+                     measure_ink=measure_ink, cfg=session.cfg, attach=attach,
+                     model_window=model_window)
     out["flags"] = []
+    if model_window is not None:
+        #: Say which viewport and which sheet, unasked. A model crop that came out wrong is
+        #: almost always the right inches of the wrong view, and this is the only record of
+        #: which view it was.
+        out["flags"].append("cropped through viewport " + out["through"]["describes"])
     if measure_ink and out.get("clear") is True:
         out["flags"].append("this window is CLEAR (ink below threshold)")
     att = out.get("attach") or {}
