@@ -1,6 +1,6 @@
 # Status — read this first
 
-Last updated **2026-11-27**. Written to be picked up cold by a session with no memory of
+Last updated **2026-11-28**. Written to be picked up cold by a session with no memory of
 building this.
 
 ## Where things stand
@@ -78,8 +78,8 @@ real sheet, and a plot style that does keep colour keeps it.
 
 |---|---|
 | Location | `D:\20_Experiments\autoCADMCP` |
-| Remote | `jcnorthrup9/autoCADMCP` — exists, empty, **nothing pushed** |
-| Branch | `main`, 17 commits |
+| Remote | `jcnorthrup9/autoCADMCP` — **`main` pushed 2026-11-28**, tracking `origin/main` |
+| Branch | `main`, 18 commits |
 | Tests | **420 passing** with no AutoCAD, plus **29 live** (`pytest -m live`) |
 | Install | `py -3.12 -m pip install -e .` — already done on this machine |
 | Verified live | `cadkit` (read-only, 6 drawings, 2026-11-18) and **the server over stdio, 2026-11-27** — the 29 `-m live` tests drive it against a running AutoCAD 2025 and a throwaway copy of a real sheet, reads and writes both |
@@ -152,27 +152,27 @@ the same class of change as the empty paper-size answer that sent every 36x24 sh
 
 ## What is open
 
-### 1. The push is blocked on auth
+### 1. ~~The push is blocked on auth~~ — DONE 2026-11-28
 
-`git@github.com:...` answers `Permission denied (publickey)`. The keys exist
-(`~/.ssh/id_ed25519`, `id_rsa`) but are not registered with the account. There is no `gh` CLI
-and no credential helper, so HTTPS has nowhere to get a token. Anonymous HTTPS *reads* work,
-which is how the target repo was confirmed to exist and be empty.
+`main` is on `github.com/jcnorthrup9/autoCADMCP`, 18 commits, pushed over SSH and tracking
+`origin/main`. `git ls-remote origin` returns `9167251` for both `HEAD` and `refs/heads/main`,
+matching local HEAD.
 
-The user fixes this, not us. **Both remotes are already configured**, so whichever route they
-take, the push is one command:
+The fix was the user adding `~/.ssh/id_ed25519.pub` to the account; no `gh` CLI was installed
+and `origin-https` was never used. **Both remotes remain configured.**
 
-| route | remote to use |
-|---|---|
-| add `~/.ssh/id_ed25519.pub` to the GitHub account | `git push -u origin main` |
-| `winget install GitHub.cli` then `gh auth login` (sets up an HTTPS credential helper) | `git push -u origin-https main` |
+One thing worth keeping, because it cost two rounds of diagnosis: the key was saved, SSH still
+answered `Permission denied (publickey)`, and the key *was* being offered — `ssh -v` showed
+`SHA256:FZgeR+4QfS1WCHRb25RKqVEmnsSMdVZw2D0Xhl5BUvw`, the right fingerprint, rejected. The
+check that settled it is **`curl -s https://github.com/<user>.keys`**, which serves an
+account's authentication keys publicly and nothing else: it returned 200 with **zero bytes**
+while a known account returned 381, so the account genuinely had no authentication key and the
+page the user was reading did not yet reflect what GitHub would honour. Sanity-check that
+endpoint against another account before trusting an empty answer, since 200-with-no-body is
+also what a wrong username gives you.
 
-Suggest they run the auth step themselves with a leading `!` in the prompt, so its output lands
-in the conversation.
-
-**Verify with `git ls-remote origin` before claiming a push succeeded** — and note that
-anonymous HTTPS reads return exit 0 with no refs while the repo is empty, which is easy to
-misread as success.
+**Still verify with `git ls-remote origin` before claiming a push succeeded** — anonymous HTTPS
+reads return exit 0 with no refs against an empty repo, which reads like success.
 
 ### 2. ~~The shim is not installed~~ — DONE 2026-11-27
 
@@ -295,11 +295,12 @@ under *What is open*. A clean audit is not clearance to install anything.
 
 ## Plausible next steps
 
-Nothing here is committed to; the push above comes first.
+Nothing here is committed to. The push that used to come first is done.
 
 - **The xlsx side**, which CHARTER §7 calls phase 4: 66 files use openpyxl and the four-guard
   write discipline is already documented in playbook §3. `openpyxl` is already an optional
   extra in `pyproject.toml`.
-- **CI**, if the repo ever reaches GitHub: `windows-latest`, 3.12, a plain `pytest` (which
+- **CI**, now that the repo is on GitHub: `windows-latest`, 3.12, a plain `pytest` (which
   already excludes `live`). `pywin32` imports without AutoCAD, which is why no module
-  dispatches COM at import time.
+  dispatches COM at import time. The live suite cannot run there and is not meant to --
+  it skips cleanly where AutoCAD is absent, so a hosted runner is honest about what it covers.
