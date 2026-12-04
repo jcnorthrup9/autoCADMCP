@@ -46,6 +46,18 @@ def plan_hash(code: str, dwg: str, mtime_ns: int | None, digest: str) -> str:
     }))
 
 
+def match(record: dict, fresh_ops: list) -> None:
+    """Gate 5: the ops re-derived now are the ops that were planned."""
+    fresh = ops_digest(fresh_ops)
+    if fresh != record["ops_digest"]:
+        raise Refused(
+            f"the drawing changed under plan {record['plan_id']}: re-running the dry run now "
+            f"proposes different work ({len(fresh_ops)} op(s), digest {fresh[:19]}... "
+            f"vs {record['ops_digest'][:19]}...). This is the gate that catches an "
+            "unsaved COM edit, which moves nothing an mtime would show. Re-plan.",
+            plan_id=record["plan_id"], planned=record["ops_digest"], fresh=fresh)
+
+
 class PlanStore:
     """Plans on disk, under the job folder.
 
@@ -66,7 +78,10 @@ class PlanStore:
 
     # -- writing --------------------------------------------------------------
     def save(self, code: str, dwg: str, ops: list, intent: str = "",
-             skill_sha: str | None = None, ttl: float | None = None) -> dict:
+             skill_sha: str | None = None, ttl: float | None = None,
+             extra: dict | None = None) -> dict:
+        """Record a dry run. `extra` is stored beside it -- the headless backend keeps its
+        `backend` and `workspace` there -- and is not part of the hash."""
         digest = ops_digest(ops)
         st = os.stat(dwg) if os.path.exists(dwg) else None
         mtime = st.st_mtime_ns if st else None
@@ -90,6 +105,8 @@ class PlanStore:
             "skill_sha256": skill_sha,
             "claimed_by": None,
         }
+        for k, v in (extra or {}).items():
+            record.setdefault(k, v)
         with open(self._path(plan_id), "w", encoding="utf-8") as fh:
             json.dump(record, fh, indent=1, default=str)
         log.info("plan %s: %d op(s) proposed on %s", plan_id, len(ops),
@@ -112,9 +129,16 @@ class PlanStore:
             json.dump(record, fh, indent=1, default=str)
 
     # -- the five gates -------------------------------------------------------
-    def claim(self, plan_id: str, code: str, dwg: str, fresh_ops: list,
+    def claim(self, plan_id: str, code: str, dwg: str, fresh_ops: list | None,
               given_hash: str | None = None, allow_reclaim: bool = False) -> dict:
-        """Validate a plan against the live drawing, or refuse with the reason."""
+        """Validate a plan against the live drawing, or refuse with the reason.
+
+        `fresh_ops=None` runs gates 1-4 only, and the caller owes gate 5 through `match`. The
+        headless backend needs that split: its only way to re-derive the ops is to run the
+        writer, and that run is the write -- so it checks gates 1-4, applies to the scratch
+        copy, and matches the digest of what actually happened, restoring the copy on a
+        mismatch. Gate 5 is deferred, never skipped.
+        """
         record = self.load(plan_id)
 
         # 1. expiry
@@ -156,15 +180,8 @@ class PlanStore:
                 plan_id=plan_id)
 
         # 5. the drawing has not moved under us
-        fresh = ops_digest(fresh_ops)
-        if fresh != record["ops_digest"]:
-            raise Refused(
-                f"the drawing changed under plan {plan_id}: re-running the dry run now "
-                f"proposes different work ({len(fresh_ops)} op(s), digest {fresh[:19]}... "
-                f"vs {record['ops_digest'][:19]}...). This is the gate that catches an "
-                "unsaved COM edit, which moves nothing an mtime would show. Re-plan.",
-                plan_id=plan_id, planned=record["ops_digest"], fresh=fresh)
-
+        if fresh_ops is not None:
+            match(record, fresh_ops)
         return record
 
     # -- housekeeping ---------------------------------------------------------

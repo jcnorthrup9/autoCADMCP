@@ -114,10 +114,10 @@ def find_by_name(job: str, filename: str, *, skip_roots: Iterable[str] = (),
     if len(hits) == 1:
         return hits[0]
     if not hits:
-        raise Refused(f"xref {filename!r} is not anywhere in the job; pass it in hints.",
-                      filename=filename)
+        raise Refused(f"xref {filename!r} is not anywhere in the job; pass it in hints "
+                      "(cad_plan: xref_hints=).", filename=filename)
     raise Refused(f"xref {filename!r} is ambiguous: {len(hits)} files in the job have that name. "
-                  "Pass the right one in hints.", candidates=hits)
+                  "Pass the right one in hints (cad_plan: xref_hints=).", candidates=hits)
 
 
 def resolve_xref(host_origin: str, saved: str, job: str, *, skip_roots: Iterable[str] = (),
@@ -164,9 +164,15 @@ class Workspace:
     def create(cls, paths, name: str) -> "Workspace":
         """A new, empty workspace under `<scratch>/workspaces/`."""
         safe = "".join(c if c.isalnum() or c in "-_." else "_" for c in name)[:60]
-        root = os.path.join(paths.scratch, "workspaces",
-                            time.strftime("%Y%m%d_%H%M%S_") + safe)
-        os.makedirs(root, exist_ok=False)
+        base = os.path.join(paths.scratch, "workspaces", time.strftime("%Y%m%d_%H%M%S_") + safe)
+        root, n = base, 1
+        while True:   # two in the same second must not share a folder
+            try:
+                os.makedirs(root, exist_ok=False)
+                break
+            except FileExistsError:
+                n += 1
+                root = f"{base}_{n}"
         ws = cls(root=root, job=paths.job, created=time.strftime("%Y-%m-%dT%H:%M:%S"))
         ws.save()
         return ws

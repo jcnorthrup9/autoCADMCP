@@ -159,11 +159,16 @@ async def cad_query(code: str, dwg: str | None = None, layout: str | None = None
 
 
 async def cad_plan(code: str, dwg: str | None = None, layout: str | None = None,
-                   intent: str = "", ttl_s: float | None = None) -> dict:
+                   intent: str = "", ttl_s: float | None = None,
+                   backend: Literal["live", "headless"] = "live",
+                   workspace: str | None = None,
+                   xref_hints: dict[str, str] | None = None,
+                   lisp: list[str] | None = None) -> dict:
     """DRY RUN a writer: returns the proposed per-handle diff and a `plan_id`, and writes
     nothing.
 
-    Same namespace as `cad_query`, plus `ops`:
+    **backend="live"** (default): `code` is Python against the drawing open in AutoCAD. Same
+    namespace as `cad_query`, plus `ops`:
       - `ops.modify(entity, {"InsertionPoint": (x, y), "dyn.Angle2": a, "attr.DETNUM": "04"})`
       - `ops.create({"kind": "Line", "layer": "D-DETAIL-LINE", "p1": ..., "p2": ...})`
       - `ops.delete(entity, restore={...})` -- a delete without a restore spec is refused
@@ -174,15 +179,45 @@ async def cad_plan(code: str, dwg: str | None = None, layout: str | None = None,
 
     Property names are namespaced because AutoCAD has three different setters: a bare name is
     a COM property, `dyn.` is a dynamic block property, `attr.` is a block attribute.
+
+    **backend="headless"**: `code` is an accoreconsole SCRIPT BODY (AutoLISP forms and prompt
+    answers, one per line) run on a SCRATCH COPY in a separate process, so the user's AutoCAD
+    is never touched and they can keep working. Use it for multi-file, xref and batch work.
+    Pass `dwg=<the job drawing>` and a workspace is made and staged for you -- the drawing
+    plus every xref it needs, so the copy resolves like the original; the reply's
+    `workspace.root` can be passed back as `workspace=` to keep working in the same one, and
+    `dwg=` may then be a job path or a staged copy. Staging refuses an xref it cannot find in
+    the job, or finds twice; `xref_hints={"<xref filename or saved path>": "<job path>"}`
+    settles it. Rules the console enforces:
+      - NO ActiveX: `vla-*`/`vlax-*` objects return nil, `layoutlist` is undefined. Use
+        `entget`, `entmod`, `entmake`, `ssget "X"`, `tblobjname`, `(command ...)`.
+      - each line at most 134 characters (a longer one is truncated and HANGS the console);
+        plain ANSI text only; no QUIT, SAVE or QSAVE -- the server adds those.
+      - a wrong answer to a command prompt hangs until the timeout. `(setvar "CTAB" ...)`
+        picks a layout.
+      - `(cklog "text")` writes to the reply's `log` -- the way to report what you found.
+      - `(load ...)` is blocked. `lisp=["SC1"]` pastes library files, by name, from the
+        configured lisp folder (`lisp_dir`, default Documents/AutoCAD/Lisp) ahead of your code;
+        ActiveX-based commands in them still will not work. SC1 provides
+        `(sc1:axis-scale ss base dir factor copy)`: non-uniform scale along "X"/"Y"/"Z" or an
+        XY-plane vector, e.g. `(sc1:axis-scale (ssget "X" '((8 . "A-WALL") (410 . "Model")))
+        '(0.0 0.0 0.0) "X" 1.25 nil)`.
+    The diff is measured, not declared: the drawing is dumped before and after your code and
+    the per-handle difference is the plan. That covers entities in every space, block
+    definitions, layers, linetypes, text and dim styles, and layouts; header variables,
+    views and dictionaries are not compared.
     """
     return await _run(srv.cad_plan, code=code, dwg=dwg, layout=layout, intent=intent,
-                      ttl_s=ttl_s)
+                      ttl_s=ttl_s, backend=backend, workspace=workspace,
+                      xref_hints=xref_hints, lisp=lisp)
 
 
 async def cad_modify(plan_id: str, code: str, plan_hash: str | None = None,
                      dwg: str | None = None, layout: str | None = None,
-                     verify_render: bool = False) -> dict:
-    """APPLY a change. Requires a `plan_id` from `cad_plan` and the SAME code.
+                     verify_render: bool = False,
+                     backend: Literal["live", "headless"] | None = None) -> dict:
+    """APPLY a change. Requires a `plan_id` from `cad_plan` and the SAME code. The backend is
+    the plan's; `backend` need not be passed, and a different one is refused.
 
     It refuses if the plan expired, was already applied, the code differs by a byte, the file
     was written since, or **a fresh dry run now proposes different work** -- that last gate is
@@ -198,10 +233,16 @@ async def cad_modify(plan_id: str, code: str, plan_hash: str | None = None,
     against what re-running your code would propose next, so appending, incrementing and
     renumbering are all fine.
 
-    It never saves the drawing. You save.
+    Live: it never saves the drawing. You save.
+
+    Headless: it runs the script on the scratch copy and SAVES THAT COPY -- never the job
+    drawing. If what the run actually did differs from the plan, the copy is restored and the
+    call refuses. The reply's `promote` lists each edited copy and the job file it came from;
+    copying it back is the user's decision, so tell them, and say if `conflict` is true (the
+    original changed since staging). Headless needs no AutoCAD window and nothing open.
     """
     return await _run(srv.cad_modify, plan_id=plan_id, code=code, plan_hash=plan_hash,
-                      dwg=dwg, layout=layout, verify_render=verify_render)
+                      dwg=dwg, layout=layout, verify_render=verify_render, backend=backend)
 
 
 async def cad_undo(op_id: str | None = None, sidecar: str | None = None,
@@ -213,6 +254,10 @@ async def cad_undo(op_id: str | None = None, sidecar: str | None = None,
     deleted from its restore spec, and skips handles that have since vanished rather than
     failing on them. `sidecar` may be a path, including a pre-cadkit sidecar or a
     `*_handles.txt` list. The undo is itself recorded, and itself undoable.
+
+    A headless op is undone by restoring the scratch copy from the snapshot taken before it
+    ran -- exact, byte for byte. It refuses if the copy changed since (a later op): undo the
+    newest first.
     """
     return await _run(srv.cad_undo, op_id=op_id, sidecar=sidecar, dry=dry, dwg=dwg)
 
@@ -295,11 +340,16 @@ Start with cad_context, then cad_get_skill -- writers refuse until you have read
 Reads go through cad_query; writes are always cad_plan then cad_modify, and cad_modify refuses
 any plan it cannot hash-match against the live drawing.
 
+Two backends. Live (default) drives the drawing open in AutoCAD: quick queries and small
+edits. cad_plan(backend="headless") runs an AutoLISP script on a scratch copy in a separate
+accoreconsole process: multi-file, xref and batch work while the user keeps working. It saves
+the scratch copy only; copying an edit back into the job is the user's action.
+
 Four habits this server is built to enforce:
   * Confirm on a render. Geometry narrows a shortlist; a picture decides.
   * Declare what you are looking for (out.expect) so that finding none is flagged.
   * Never read "is it saved" from the Saved flag -- cad_context gives you both signals.
-  * The server never saves a drawing. Ask the user to save.
+  * The server never saves the user's drawing. Ask the user to save.
 """
 
 

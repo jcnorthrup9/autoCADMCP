@@ -96,6 +96,11 @@ class Config:
     #: Seconds before a headless run is killed. Not optional: a wrong prompt answer hangs the
     #: console forever, and nothing else will end it.
     acc_timeout: float = 90.0
+    #: The folder headless scripts may inline AutoLISP libraries from, by name
+    #: (`cad_plan(lisp=["SC1"])`). The console's SECURELOAD blocks `(load ...)`, so a library
+    #: is pasted into the script instead -- which makes this folder a trust boundary: only
+    #: files in it, never a path, and the plan records each file's hash.
+    lisp_dir: str = os.path.join(os.path.expanduser("~"), "Documents", "AutoCAD", "Lisp")
 
     # ---- COM ----------------------------------------------------------------
     #: ObjectDBX version ladder, tried in order. AutoCAD 2025 is "25".
@@ -135,7 +140,7 @@ _SCALARS: dict = {
     "attach_max_px": int, "attach_max_bytes": int,
     "retry_n": int, "retry_wait": float, "robust_n": int, "robust_wait": float,
     "require_plan": bool, "require_skill": bool, "plan_ttl": float,
-    "acc_exe": str, "acc_timeout": float,
+    "acc_exe": str, "acc_timeout": float, "lisp_dir": str,
 }
 
 #: Env var -> field. Keeps the names the scripts already use.
@@ -149,6 +154,7 @@ _ENV = {
     "CADKIT_REQUIRE_PLAN": "require_plan",
     "CADKIT_REQUIRE_SKILL": "require_skill",
     "CADKIT_ACC": "acc_exe",
+    "CADKIT_LISP_DIR": "lisp_dir",
 }
 
 

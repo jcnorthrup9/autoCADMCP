@@ -28,7 +28,7 @@ from cadkit.paths import Paths
 from cadkit.results import Refused, Result
 from cadkit.sidecar import Op, Sidecar, mark_undone, may_delete, ops_digest, read as read_sidecar, reverse
 
-from . import planstore, recorder, sandbox, skill
+from . import headless as hl, planstore, recorder, sandbox, skill
 
 log = get_logger(__name__)
 
@@ -229,11 +229,31 @@ def _saved(doc: Any) -> bool | None:
 
 
 # ====================================================================== 4. plan
+BACKENDS = ("live", hl.BACKEND)
+
+
+def _backend(backend: str | None) -> str:
+    b = (backend or "live").strip().lower()
+    if b not in BACKENDS:
+        raise Refused(f"backend must be one of {BACKENDS}, not {backend!r}")
+    return b
+
+
 @envelope
 def cad_plan(session: Session, code: str, dwg: str | None = None,
-             layout: str | None = None, intent: str = "", ttl_s: float | None = None) -> dict:
+             layout: str | None = None, intent: str = "", ttl_s: float | None = None,
+             backend: str = "live", workspace: str | None = None,
+             xref_hints: dict | None = None, lisp: list | None = None) -> dict:
     """Run a writer in dry mode: return the proposed diff, write nothing."""
     session.gate.require("cad_plan")
+    if _backend(backend) == hl.BACKEND:
+        if layout:
+            raise Refused("layout= is a live-backend argument; a headless script picks its "
+                          "layout itself, e.g. (setvar \"CTAB\" \"A3.1\").")
+        return hl.plan(session, code, dwg, workspace, intent, ttl_s, xref_hints, lisp)
+    if workspace or xref_hints or lisp:
+        raise Refused("workspace=, xref_hints= and lisp= are for backend='headless'; the live "
+                      "backend edits the drawing open in AutoCAD.")
     doc = session.doc(dwg)
     path = com.retry(lambda: doc.FullName)
     lay = rnd.resolve_layout(doc, layout, session.cfg) if layout else None
@@ -336,9 +356,21 @@ def mismatches(applied_ops: list, reread_ops: list) -> list[dict]:
 @envelope
 def cad_modify(session: Session, plan_id: str, code: str, plan_hash: str | None = None,
                dwg: str | None = None, layout: str | None = None,
-               verify_render: bool = False) -> dict:
-    """Apply a change. Always emits a sidecar. Refuses without a matching plan."""
+               verify_render: bool = False, backend: str | None = None) -> dict:
+    """Apply a change. Always emits a sidecar. Refuses without a matching plan.
+
+    The backend is the plan's: a plan made headless is applied headless. Passing a
+    different `backend` is refused rather than reinterpreted.
+    """
     session.gate.require("cad_modify")
+    planned = session.plans.load(plan_id).get("backend", "live")
+    if backend is not None and _backend(backend) != planned:
+        raise Refused(f"plan {plan_id} was made with backend={planned!r}, not {backend!r}. "
+                      "Apply it with the backend that planned it, or re-plan.")
+    if planned == hl.BACKEND:
+        if layout or verify_render:
+            raise Refused("layout= and verify_render= are live-backend arguments.")
+        return hl.modify(session, session.plans.load(plan_id), code, plan_hash, dwg)
     doc = session.doc(dwg)
     path = com.retry(lambda: doc.FullName)
     lay = rnd.resolve_layout(doc, layout, session.cfg) if layout else None
@@ -431,6 +463,11 @@ def cad_undo(session: Session, op_id: str | None = None, sidecar: str | None = N
     if data.get("undo", {}).get("status") == "undone":
         raise Refused(f"{data['op_id']} was already undone by "
                       f"{data['undo'].get('undone_by')}")
+    if data.get("backend") == hl.BACKEND:
+        if dwg:
+            raise Refused("a headless op is undone on the scratch copy it was made on; "
+                          "do not pass dwg=.")
+        return hl.undo(session, data, path, dry)
 
     target = dwg or data["target"]["dwg"]
     doc = com.get_doc(os.path.abspath(target), open_if_needed=False)

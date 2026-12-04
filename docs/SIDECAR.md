@@ -120,6 +120,28 @@ It is **dry by default**. Applying writes a *new* sidecar with `kind: "undo"` an
 `undoes: <op_id>`, and stamps `undo.status: "undone"` on the original — so the undo is itself
 auditable and itself undoable. It never saves the drawing.
 
+### Headless records
+
+A record written by `cad_modify(backend="headless")` carries two extra keys:
+
+```json
+"backend": "headless",
+"headless": {"workspace": "<scratch workspace root>", "origin": "<the job drawing>",
+             "snapshot": "<byte copy of the scratch drawing taken before the run>",
+             "sha_before": "...", "sha_after": "..."}
+```
+
+`target.dwg` is the **scratch copy**, never the job drawing. The ops are the measured
+difference between an `entget` dump before and after the script (`cadkit.entdump`), so a
+`modify` op's keys are DXF group codes, `dxf.<code>`, with a repeated code numbered by
+position (`dxf.10#3` is a polyline's fourth vertex), and `create`/`delete` carry the whole
+object as `{"type", "tags"}`.
+
+Undo does not replay the ops. It copies `snapshot` back over `target.dwg`, and only if the copy
+still hashes to `sha_after`: anything else means a later edit, which a restore would erase. The
+undo's own record is headless too, with a snapshot of the state it replaced, so it can be
+undone in turn.
+
 ### The layer check
 
 Inherited from the source's `fp_undo.py`, whose own comment is the rationale: *a stale or wrong

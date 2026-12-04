@@ -221,6 +221,18 @@ server saves only scratch copies, never the user's drawing.**
 - Moving an edit back into the job is the user's action. `Workspace.promotions()` lists what
   changed and where it came from, and flags a conflict if the original also changed. It copies
   nothing.
+- `cad_modify(backend="headless")` (`cadmcp/headless.py`) is the only tool route to a headless
+  save. Its reply leads with `SAVED THE SCRATCH COPY ..., not the job drawing` and carries the
+  `promote` list, so the copy to make is in front of the user, not in a log.
+
+**Invariants 1 and 2 headless.** There is no recorder in AutoLISP, so the sidecar's ops are
+*measured*: `cadkit.entdump` dumps the drawing before and after the body in the same run, and
+the per-handle difference is the change. A plan is that difference from a run that does not
+save. Gate 5 cannot re-derive the ops without running the writer, and that run is the write, so
+gates 1-4 run first, the copy is snapshotted, the script runs and saves, and the digest of what
+actually happened must equal the plan's. If not, the snapshot is put back and the call refuses.
+Undo restores the snapshot byte-for-byte, and refuses if the copy changed since. What the dump
+does not cover (header variables, views, dictionaries) is outside both the plan and the sidecar.
 
 ---
 

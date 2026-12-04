@@ -21,9 +21,12 @@ FAKE = textwrap.dedent(r'''
     a = sys.argv[1:]
     dwg, scr = a[a.index("/i") + 1], a[a.index("/s") + 1]
     text = open(scr, encoding="mbcs").read()
-    m = re.search(r'\(open "([^"]+)" "w"\)', text)
-    if m:
-        open(m.group(1), "w").write("logged " + dwg.replace("\\", "/") + "\n")
+    # The log path arrives in chunks: (setq ckd:logp "..") then (setq ckd:logp (strcat ..)).
+    chunks = re.findall(r'^\(setq ckd:logp (?:\(strcat ckd:logp )?"((?:[^"\\]|\\.)*)"',
+                        text, re.M)
+    if chunks:
+        path = re.sub(r'\\(.)', r'\1', "".join(chunks))
+        open(path, "w").write("logged " + dwg.replace("\\", "/") + "\n")
     if "HANG" in text:
         time.sleep(60)
     if "_.QSAVE" in text.splitlines():
@@ -60,7 +63,9 @@ def test_save_goes_after_filedia_and_before_quit():
 
 def test_log_is_opened_first_and_closed_before_filedia(tmp_path):
     s = headless.build_script("(cklog \"hi\")", log_path=tmp_path / "x.log").splitlines()
-    assert s[0].startswith('(setq *LOG* (open "') and "\\" not in s[0]
+    opened = s.index('(setq *LOG* (open ckd:logp "w"))')
+    assert all(ln.startswith("(setq ckd:logp ") for ln in s[:opened])
+    assert not any("\\" in ln for ln in s[:opened])
     assert s.index("(if *LOG* (close *LOG*)) (setq *LOG* nil)") < s.index('(setvar "FILEDIA" 1)')
 
 
@@ -142,3 +147,30 @@ def test_a_character_the_console_cannot_read_is_refused(env):
 def test_decode_console_strips_nuls_and_tolerates_an_odd_byte():
     raw = "ab\0c\r\nd".encode("utf-16-le") + b"\x00"
     assert headless.decode_console(raw) == "abc\nd"
+
+
+# ---- library ------------------------------------------------------------------------------
+
+def test_a_library_is_inlined_without_comments_or_blank_lines(tmp_path):
+    (tmp_path / "LIB.lsp").write_text(";;; header\n\n(defun f (x)\n\n  ;; inner\n  (* x 2)) ; tail\n")
+    lines, manifest = headless.library(["LIB"], tmp_path)
+    assert lines == ["(defun f (x)", "  (* x 2)) ; tail"]
+    assert manifest[0]["name"] == "LIB.lsp" and len(manifest[0]["sha256"]) == 64
+    headless.build_script(lines)
+
+
+@pytest.mark.parametrize("name", ["..\LIB", "C:/x/LIB.lsp", "sub/LIB", ""])
+def test_a_library_is_a_name_in_the_lisp_folder_never_a_path(tmp_path, name):
+    with pytest.raises(Refused):
+        headless.library([name], tmp_path)
+
+
+def test_a_missing_library_is_refused(tmp_path):
+    with pytest.raises(Refused, match="no lisp library"):
+        headless.library(["NOPE"], tmp_path)
+
+
+def test_a_library_line_the_console_would_truncate_names_the_file(tmp_path):
+    (tmp_path / "LONG.lsp").write_text("(princ \"" + "x" * 200 + "\")\n")
+    with pytest.raises(Refused, match="LONG.lsp line 1"):
+        headless.library(["LONG.lsp"], tmp_path)

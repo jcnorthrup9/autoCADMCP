@@ -24,6 +24,8 @@ CADKIT_STATE    replaces <job>/_claude for everything below. Relative = relative
                 Must be inside the job. Default <job>/_claude
 CADKIT_SCRATCH  where renders, state dumps and headless workspaces go. Default <state>/scratch
 CADKIT_ACC      accoreconsole.exe, for headless runs (key acc_exe; acc_timeout, default 90 s)
+CADKIT_LISP_DIR the only folder cad_plan(lisp=[...]) inlines libraries from, by name
+                (key lisp_dir; default ~/Documents/AutoCAD/Lisp)
 CADKIT_HOME     the autoCADMCP checkout, for the shim's import fallback
 CADKIT_LOG      DEBUG | INFO | WARNING | ERROR. Default INFO, to stderr.
 ```

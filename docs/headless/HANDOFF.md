@@ -78,6 +78,61 @@ headless for multi-file, xref or batch work, and exports while the user works.**
   - Not done: the Awad job's `.mcp.json` doesn't set `CADKIT_STATE` yet. The job root is
     John's, so that's his edit or his OK.
 
+- **2026-12-04, step 3 done: `cad_plan` / `cad_modify` / `cad_undo` take `backend="headless"`.**
+  - `cadmcp/headless.py` is the backend; `server.py` dispatches to it. `cad_modify` takes the
+    backend from the plan record, so `cad_modify(plan_id, code)` works for either.
+  - **The diff is not DXFOUT.** Measured on a copy of 18-Ajit A4.1: two DXFOUTs of an untouched
+    drawing differ in ~30 objects. Every ACAD_TABLE rebuilds its cache on export, and the
+    XRECORDs/DICTIONARYs behind it come back under new handles. So `cadkit/entdump.py` dumps
+    with `entget` instead, in the same run, before and after the body. That allocates no handles:
+    an empty body diffs to 0 ops, and re-planning the same `entmake` gives the same handle, so
+    the digest is repeatable.
+    - Covered: entities in every space, block definitions (not xrefs), LAYER/LTYPE/STYLE/DIMSTYLE
+      records, LAYOUT objects. Not covered: header variables, views, dictionaries.
+    - Noise found and filtered: each layout's own pseudo-viewport (VIEWPORT id 1) changes centre
+      and height between dumps with no edit; the console is settling its view.
+    - A DIMSTYLE record's handle is code 105, not 5. Until that was handled the dump errored on
+      every DIMSTYLE, and the `!ERR` guard refused the diff, which is what it is for.
+  - **`write-line` slows down as its file grows**: 10k calls took 0.3 s on a new file and 9 s at
+    1 MB. One call per tag made a dump 30 s. One call per object plus a new part file every 400
+    objects brings the whole plan run to ~1.8 s on that sheet.
+  - **Long paths.** A OneDrive job path puts `(open "<path>" "w")` past 134 characters, which
+    `build_script` refused (correctly) for the run's own log file as well as the dumps.
+    `headless.set_string` builds a path into a LISP variable over several short lines.
+  - Gates: `cad_modify` runs gates 1-4, snapshots the scratch copy, runs with the save, then
+    gate 5 on the digest of what actually happened. On a mismatch it restores the snapshot and
+    refuses (`PlanStore.claim(fresh_ops=None)` + `planstore.match`).
+  - Undo is a snapshot restore (exact), refused if the copy changed since; the undo is itself
+    a headless sidecar with its own snapshot, so it can be undone.
+  - `cad_plan(dwg=<job drawing>)` with no `workspace=` makes a NEW workspace each time and flags
+    that, naming any older workspace that already holds that drawing. `xref_hints=` passes
+    `hints` through to staging. A staging that fails removes its workspace.
+  - Bug fixed on the way: two `Workspace.create` in the same second collided on the folder name.
+  - Tests: `tests/test_entdump.py` (20) and `tests/test_headless_backend.py` (18, a fake
+    console whose "drawing" is a dump). Suite: 492 passing.
+  - Verified for real, **over stdio** (`tests/stdio.Server`), on a throwaway job holding a copy
+    of 18-Ajit A4.1 and its xrefs: plan 1 modify (2.2 s), modify saved the scratch copy and the
+    job file's hash did not move, undo restored the copy byte-for-byte.
+  - `cad_check` and `verify_render` are not run headless; `cad_render(backend="headless")` is
+    step 4.
+
+- **2026-12-04, LISP libraries headless: `cad_plan(..., lisp=["SC1"])`.**
+  - `headless.library` inlines files **by name** from `lisp_dir` (default
+    `~/Documents/AutoCAD/Lisp`): no paths, so that folder is the trust boundary. Blank lines and
+    whole-line comments are dropped; an over-long line is refused naming file and line. The
+    plan records each file's sha256 and `cad_modify` refuses if one changed. Library lines go
+    after the first dump, so a library whose top-level code edits the drawing is measured.
+  - John's `SC1.lsp` (single-axis scale, Rhino's Scale1D) moved there from Downloads. Its `SC1`
+    command is ActiveX + interactive and cannot run headless, so the file gained
+    `(sc1:axis-scale ss base dir factor copy)`: -BLOCK, an entmade INSERT with unequal scales,
+    EXPLODE; an XY-plane direction at angle a is two passes (rotate -a; scale and rotate +a in
+    one insert). One UNDO group, rolled back with U if EXPLODE refuses. Verified on the real
+    console (X, Y-copy, Z, 30 degrees, an existing line; a tilted direction refused). The
+    rollback path is not yet exercised: no drawing at hand made EXPLODE refuse.
+  - **New pitfall: `CMDACTIVE` has bit 4 set whenever a script runs**, so in the console
+    `(while (> (getvar "CMDACTIVE") 0) (command ""))` never ends. Test `(logand 3 ...)` and
+    cap the loop. This hung every first SC1 run until the 90 s timeout.
+
 ## What to build (suggested order)
 1. **`cadkit/headless.py`**: a runner. Port it from `seed/Run-Acc.ps1` to Python `subprocess`:
    - Run `accoreconsole.exe /i <dwg> /s <scr> /l en-US`.
@@ -124,6 +179,8 @@ headless for multi-file, xref or batch work, and exports while the user works.**
   must end with `(setvar "FILEDIA" 1)`.
 - **QUIT** asks whether to discard changes: answer `Y`, after `_.QSAVE` if saving.
 - **A wrong prompt answer hangs the process forever.** The timeout is mandatory.
+- **`CMDACTIVE` includes bit 4 (script running)**, always set in the console. A "wait until no
+  command is active" loop must test `(logand 3 (getvar "CMDACTIVE"))`, and should be capped.
 - **Command-line length limit.** A long LISP line is silently truncated, and the process then hangs waiting for
   closing parens. That happened twice with a hatch-path rewrite. Split data across lines (max line ≈134 chars
   worked). The DWG was unchanged both times; check the file hash after any timeout.

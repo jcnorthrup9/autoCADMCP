@@ -56,7 +56,7 @@ _SAVE = "_.QSAVE"
 
 #: Opens the run's log file and defines `cklog`. `log` is AutoLISP's natural logarithm, so the
 #: seed's `(defun log ...)` shadowed a builtin; this name does not.
-_LOG_OPEN = '(setq *LOG* (open "{path}" "w"))'
+_LOG_OPEN = '(setq *LOG* (open ckd:logp "w"))'
 _LOG_DEFUN = '(defun cklog (s) (if *LOG* (write-line s *LOG*)) (princ (strcat "\\n" s)))'
 _LOG_CLOSE = '(if *LOG* (close *LOG*)) (setq *LOG* nil)'
 _FILEDIA = '(setvar "FILEDIA" 1)'
@@ -65,6 +65,23 @@ _FILEDIA = '(setvar "FILEDIA" 1)'
 def lisp_path(p: str | os.PathLike) -> str:
     """A path for inside a LISP string or a prompt answer: absolute, forward slashes."""
     return os.path.abspath(str(p)).replace("\\", "/")
+
+
+def set_string(var: str, text: str, width: int = 80) -> list[str]:
+    """Script lines that leave `text` in the LISP variable `var`, each line well under MAX_LINE.
+
+    A job path under OneDrive is easily 150 characters before a filename is added, so a path
+    cannot be spelled inline in one form: `(open "<path>" "w")` would be refused by
+    `build_script` -- or, without that check, truncated into a hang. Built up in chunks it
+    fits. The text is split first and each chunk escaped after, so an escape is never cut in
+    half (a chunk ending in a lone backslash would escape its own closing quote).
+    """
+    def esc(t: str) -> str:
+        return t.replace("\\", "\\\\").replace('"', '\\"')
+    chunks = [esc(text[i:i + width // 2]) for i in range(0, len(text), width // 2)]
+    out = [f'(setq {var} "{chunks[0] if chunks else ""}")']
+    out += [f'(setq {var} (strcat {var} "{c}"))' for c in chunks[1:]]
+    return out
 
 
 def build_script(body: Sequence[str] | str, *, log_path: str | os.PathLike | None = None,
@@ -99,7 +116,7 @@ def build_script(body: Sequence[str] | str, *, log_path: str | os.PathLike | Non
 
     out: list[str] = []
     if log_path is not None:
-        out += [_LOG_OPEN.format(path=lisp_path(log_path)), _LOG_DEFUN]
+        out += set_string("ckd:logp", lisp_path(log_path)) + [_LOG_OPEN, _LOG_DEFUN]
     else:
         out += ["(setq *LOG* nil)", _LOG_DEFUN]
     out += kept
@@ -109,6 +126,44 @@ def build_script(body: Sequence[str] | str, *, log_path: str | os.PathLike | Non
         out.append(_SAVE)
     out += ["QUIT", "Y"]
     return "\n".join(out) + "\n"
+
+
+def library(names: Sequence[str], lisp_dir: str | os.PathLike) -> tuple[list[str], list[dict]]:
+    """AutoLISP library files, as script lines, and a manifest of what was read.
+
+    The console refuses `(load "x.lsp")` from an untrusted folder (SECURELOAD), and changing
+    SECURELOAD is not ours to do, so a library is inlined. Names only, resolved in `lisp_dir`:
+    that folder is the boundary of what a headless run may paste in. Blank lines are dropped --
+    in a script a blank line is ENTER, and inside an unfinished defun that is a stray answer --
+    and so are whole-line comments. A line the console would truncate, or a character it cannot
+    read, is refused here with the file and line, not later with a script line number.
+    """
+    lines: list[str] = []
+    manifest: list[dict] = []
+    for name in names:
+        if not name or os.path.basename(name) != name or name in (".", ".."):
+            raise Refused(f"lisp library {name!r}: give a file name in {lisp_dir}, not a path.")
+        fname = name if name.lower().endswith(".lsp") else name + ".lsp"
+        path = os.path.join(str(lisp_dir), fname)
+        if not os.path.isfile(path):
+            raise Refused(f"no lisp library {fname} in {lisp_dir}.", lisp_dir=str(lisp_dir))
+        raw = open(path, "rb").read()
+        try:
+            text = raw.decode("mbcs" if os.name == "nt" else "cp1252", errors="strict")
+            text.encode("mbcs" if os.name == "nt" else "cp1252", errors="strict")
+        except UnicodeError:
+            raise Refused(f"{fname} has a character the console cannot read.") from None
+        for i, ln in enumerate(text.splitlines(), 1):
+            ln = ln.rstrip()
+            if not ln.strip() or ln.lstrip().startswith(";"):
+                continue
+            if len(ln) > MAX_LINE:
+                raise Refused(f"{fname} line {i} is {len(ln)} characters; the console truncates "
+                              f"lines over {MAX_LINE} and then hangs. Wrap it.", line=i)
+            lines.append(ln)
+        manifest.append({"name": fname, "path": path,
+                         "sha256": hashlib.sha256(raw).hexdigest()})
+    return lines, manifest
 
 
 def file_hash(path: str | os.PathLike) -> str | None:
