@@ -1,0 +1,5 @@
+(command "_.-HATCHEDIT" (handent "1D36B") "_S" "_N")
+(setvar "FILEDIA" 1)
+_.QSAVE
+QUIT
+Y

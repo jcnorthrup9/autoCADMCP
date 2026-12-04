@@ -1,0 +1,4 @@
+(command "_.DXFOUT" "C:/Users/bletch/AppData/Local/Temp/claude/s/434151044925/scratchpad/awad_tools/dxf/plan_v2.dxf" "_V" "2018" "16")
+(setvar "FILEDIA" 1)
+QUIT
+Y

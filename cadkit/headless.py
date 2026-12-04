@@ -1,0 +1,294 @@
+"""Headless AutoCAD: one `accoreconsole.exe` run on one drawing, with a timeout that is not optional.
+
+The live backend (`cadkit.com`) drives the AutoCAD the user has open, which means it contends
+with them. This one starts a separate process per step:
+
+    accoreconsole.exe /i <dwg> /s <scr> /l en-US
+
+so the user keeps working while a batch export, a multi-file edit or an xref-resolving
+read runs beside them. It was proven on the Awad job (20-3383, 2026-12-03/04), where every
+A3.1 revision was made this way on scratch copies. `docs/headless/HANDOFF.md` has the record;
+the pitfalls below each cost a run there.
+
+* **A wrong prompt answer hangs the process forever.** So `run` always has a timeout, and on
+  timeout it kills *its own PID* -- never by image name, which would take down every other
+  accoreconsole on the machine, including one the user started.
+* **A long command line is silently truncated**, and the console then waits for closing
+  parens until the timeout. `build_script` refuses any line over `MAX_LINE` rather than let
+  that happen; split data across lines instead.
+* **FILEDIA left at 0 by a script stays at 0**, and breaks the file dialogs in the user's GUI
+  session. Every script `build_script` emits ends `(setvar "FILEDIA" 1)`.
+* **QUIT asks whether to discard changes.** Every script ends `QUIT` / `Y`, after `_.QSAVE`
+  only when saving.
+* **SECURELOAD blocks `(load "x.lsp")` from untrusted folders.** Inline the LISP; do not
+  change SECURELOAD.
+* **No ActiveX.** `vlax-ename->vla-object` returns nil and `layoutlist` is undefined. Use
+  `entget`/`entmod`/`entmake`/`ssget "X"`/`tblobjname`.
+* **Output is UTF-16 with NULs.** Decoded and stripped here.
+
+Invariant 8 -- the server never saves a drawing -- is the one this module bends, and only in
+one direction: it may `_.QSAVE` a drawing that sits inside a scratch root the caller names,
+and refuses everything else. A scratch copy is not the user's drawing; promoting an edit back
+into the job is the user's action. `tests/test_structural.py` holds that the save line is
+spelled only here.
+"""
+from __future__ import annotations
+
+import hashlib
+import os
+import subprocess
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Sequence
+
+from .log import get_logger
+from .results import Refused
+
+log = get_logger(__name__)
+
+#: The longest script line that is known to survive. 134 characters worked on Awad; the
+#: truncation point itself was never measured, so this is the proven figure, not the limit.
+MAX_LINE = 134
+
+#: The one spelling of the save command in the package. See the module docstring.
+_SAVE = "_.QSAVE"
+
+#: Opens the run's log file and defines `cklog`. `log` is AutoLISP's natural logarithm, so the
+#: seed's `(defun log ...)` shadowed a builtin; this name does not.
+_LOG_OPEN = '(setq *LOG* (open "{path}" "w"))'
+_LOG_DEFUN = '(defun cklog (s) (if *LOG* (write-line s *LOG*)) (princ (strcat "\\n" s)))'
+_LOG_CLOSE = '(if *LOG* (close *LOG*)) (setq *LOG* nil)'
+_FILEDIA = '(setvar "FILEDIA" 1)'
+
+
+def lisp_path(p: str | os.PathLike) -> str:
+    """A path for inside a LISP string or a prompt answer: absolute, forward slashes."""
+    return os.path.abspath(str(p)).replace("\\", "/")
+
+
+def build_script(body: Sequence[str] | str, *, log_path: str | os.PathLike | None = None,
+                 save: bool = False) -> str:
+    """Assemble a complete .scr: [log open + cklog] + body + [log close] + FILEDIA + [save] + QUIT/Y.
+
+    `body` is the operation: LISP forms and command-line prompt answers, one per line. Lines
+    whose first non-blank characters are `;` are dropped -- a comment is not a command, and the
+    console would try to answer a prompt with it. Blank lines are kept, because in a script a
+    blank line is ENTER and some prompt sequences need one.
+
+    Refuses a line longer than MAX_LINE, and a body that tries to save or quit on its own:
+    those are this function's job, and a body that does them skips the FILEDIA reset.
+    """
+    lines = body.splitlines() if isinstance(body, str) else [
+        ln for chunk in body for ln in (str(chunk).splitlines() or [""])]
+    kept = [ln.rstrip() for ln in lines if not ln.lstrip().startswith(";")]
+
+    for i, ln in enumerate(kept, 1):
+        if len(ln) > MAX_LINE:
+            raise Refused(
+                f"script line {i} is {len(ln)} characters; the console silently truncates long "
+                f"lines and then hangs waiting for the closing parens. Split it (<= {MAX_LINE}).",
+                line=i, length=len(ln), text=ln[:80] + "...")
+        word = ln.strip().upper()
+        if word in ("QUIT", "_QUIT", "_.QUIT", "QSAVE", "_QSAVE", _SAVE, "SAVE", "_.SAVE",
+                    "SAVEAS", "_.SAVEAS", "_SAVEAS"):
+            raise Refused(
+                f"script line {i} is {ln.strip()!r}: saving and quitting belong to build_script "
+                "(save=True), so the FILEDIA reset cannot be skipped and a save is always "
+                "guarded.", line=i)
+
+    out: list[str] = []
+    if log_path is not None:
+        out += [_LOG_OPEN.format(path=lisp_path(log_path)), _LOG_DEFUN]
+    else:
+        out += ["(setq *LOG* nil)", _LOG_DEFUN]
+    out += kept
+    out.append(_LOG_CLOSE)
+    out.append(_FILEDIA)
+    if save:
+        out.append(_SAVE)
+    out += ["QUIT", "Y"]
+    return "\n".join(out) + "\n"
+
+
+def file_hash(path: str | os.PathLike) -> str | None:
+    """sha256 of a file, or None if it does not exist. After any timeout, this is the check
+    that says whether the drawing was touched."""
+    try:
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for block in iter(lambda: fh.read(1 << 20), b""):
+                h.update(block)
+        return h.hexdigest()
+    except FileNotFoundError:
+        return None
+
+
+def _within(path: str, root: str) -> bool:
+    path = os.path.normcase(os.path.realpath(path))
+    root = os.path.normcase(os.path.realpath(root))
+    return os.path.commonpath([path, root]) == root and path != root
+
+
+def guard_save(dwg: str, scratch_root: str | os.PathLike | None) -> None:
+    """Invariant 8's headless form: a save is allowed only inside the named scratch root."""
+    if not scratch_root:
+        raise Refused("save=True needs a scratch_root: the server saves scratch copies only, "
+                      "never the user's drawing. Copy it into a scratch workspace first.")
+    if not os.path.isdir(scratch_root):
+        raise Refused(f"scratch_root does not exist: {scratch_root}")
+    if not _within(dwg, str(scratch_root)):
+        raise Refused(f"{dwg} is not inside the scratch root {scratch_root}; refusing to save "
+                      "it. Promoting an edit into the job is the user's action.",
+                      dwg=dwg, scratch_root=str(scratch_root))
+    lock = os.path.splitext(dwg)[0] + ".dwl"
+    if os.path.exists(lock):
+        raise Refused(f"{os.path.basename(dwg)} has a lock file ({os.path.basename(lock)}): "
+                      "something has it open. Refusing to save over it.", lock=lock)
+
+
+def decode_console(raw: bytes) -> str:
+    """accoreconsole writes UTF-16LE with stray NULs; this is the readable text."""
+    if not raw:
+        return ""
+    if len(raw) % 2:
+        raw = raw[:-1]
+    return raw.decode("utf-16-le", errors="replace").replace("\0", "").replace("\r\n", "\n")
+
+
+def _tail(text: str, n: int) -> list[str]:
+    return [ln for ln in text.splitlines() if ln.strip()][-n:]
+
+
+@dataclass
+class RunResult:
+    dwg: str
+    script: str
+    status: str                      # "ok" | "exit=<n>" | "TIMEOUT"
+    exit_code: int | None
+    timed_out: bool
+    seconds: float
+    stdout_tail: list[str]
+    log_text: str | None
+    hash_before: str | None
+    hash_after: str | None
+    saved_requested: bool
+    flags: list[str] = field(default_factory=list)
+
+    @property
+    def changed(self) -> bool:
+        return self.hash_before != self.hash_after
+
+    @property
+    def ok(self) -> bool:
+        return not self.flags
+
+    def to_dict(self) -> dict:
+        d: dict = {}
+        if self.flags:
+            d["flags"] = self.flags
+        d.update(ok=self.ok, status=self.status, exit_code=self.exit_code,
+                 seconds=round(self.seconds, 1), dwg=self.dwg, script=self.script,
+                 dwg_changed=self.changed, log=self.log_text, stdout_tail=self.stdout_tail)
+        return d
+
+
+def run(dwg: str | os.PathLike, body: Sequence[str] | str, *,
+        exe: str | Sequence[str] | None = None, timeout: float | None = None,
+        save: bool = False, scratch_root: str | os.PathLike | None = None,
+        work_dir: str | os.PathLike | None = None, cfg=None, tail: int = 15) -> RunResult:
+    """Run one script on one drawing in a separate accoreconsole process.
+
+    `work_dir` receives the .scr, the run's log and nothing else; it defaults to the folder
+    beside the drawing's scratch root, or the drawing's own folder. The log is whatever the
+    script wrote with `(cklog "...")`, and is the reliable channel: stdout is the console's
+    echo, useful mainly for seeing where a hung script stopped.
+
+    Flags, never exceptions, for what happened in the run: a timeout, a nonzero exit, a drawing
+    that changed when no save was asked for, or one that did not change when it was.
+    """
+    if cfg is None:
+        from .config import Config
+        cfg = Config()
+    dwg = os.path.abspath(str(dwg))
+    if not os.path.isfile(dwg):
+        raise Refused(f"no such drawing: {dwg}")
+    if save:
+        guard_save(dwg, scratch_root)
+
+    exe = exe or cfg.acc_exe
+    cmd_prefix = [exe] if isinstance(exe, str) else list(exe)
+    if isinstance(exe, str) and not os.path.isfile(exe):
+        raise Refused(f"accoreconsole not found at {exe}; set acc_exe in cadkit.toml or "
+                      "CADKIT_ACC.")
+    timeout = float(timeout if timeout is not None else cfg.acc_timeout)
+
+    work = os.path.abspath(str(work_dir or scratch_root or os.path.dirname(dwg)))
+    os.makedirs(work, exist_ok=True)
+    stem = f"cadkit_{time.strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
+    scr = os.path.join(work, stem + ".scr")
+    log_path = os.path.join(work, stem + ".log")
+
+    text = build_script(body, log_path=log_path, save=save)
+    # The console reads a script in the ANSI code page. Strict, so a character it cannot
+    # represent (the Awad notes are full of 1/2 and arrows) is a refusal here, not mojibake
+    # in a drawing.
+    try:
+        data = text.encode("mbcs" if os.name == "nt" else "cp1252", errors="strict")
+    except UnicodeEncodeError as e:
+        raise Refused(f"script has a character the console cannot read: {e.object[e.start:e.end]!r}"
+                      " at position %d. Use a LISP (chr n) or an ASCII spelling." % e.start)
+    with open(scr, "wb") as fh:
+        fh.write(data)
+
+    before = file_hash(dwg)
+    cmd = cmd_prefix + ["/i", dwg, "/s", scr, "/l", "en-US"]
+    log.info("headless: %s on %s (timeout %.0fs)", os.path.basename(scr),
+             os.path.basename(dwg), timeout)
+    flags: list[str] = []
+    t0 = time.monotonic()
+    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        raw, _ = proc.communicate(timeout=timeout)
+        timed_out = False
+    except subprocess.TimeoutExpired:
+        # Popen.kill is TerminateProcess on this one handle: our PID, nobody else's.
+        proc.kill()
+        raw, _ = proc.communicate()
+        timed_out = True
+    seconds = time.monotonic() - t0
+    after = file_hash(dwg)
+    out = decode_console(raw)
+
+    log_text = None
+    if os.path.exists(log_path):
+        with open(log_path, "r", encoding="mbcs" if os.name == "nt" else "cp1252",
+                  errors="replace") as fh:
+            log_text = fh.read()
+
+    if timed_out:
+        status = "TIMEOUT"
+        flags.append(
+            f"TIMEOUT after {timeout:.0f}s: the console was killed (its own PID only). The usual "
+            "causes are a prompt answered wrong, or a line truncated so the LISP never closed; "
+            "the stdout tail shows where it stopped. Drawing "
+            + ("CHANGED on disk -- inspect it." if before != after else "unchanged on disk."))
+    else:
+        status = "ok" if proc.returncode == 0 else f"exit={proc.returncode}"
+        if proc.returncode != 0:
+            flags.append(f"accoreconsole exited {proc.returncode}")
+    if not save and before != after:
+        flags.append("DRAWING CHANGED ON DISK although no save was requested")
+    if save and not timed_out and before == after:
+        flags.append("SAVE REQUESTED BUT THE DRAWING IS UNCHANGED on disk: the edit or the "
+                     "QSAVE did not happen. Read the stdout tail.")
+
+    res = RunResult(dwg=dwg, script=scr, status=status, exit_code=proc.returncode,
+                    timed_out=timed_out, seconds=seconds, stdout_tail=_tail(out, tail),
+                    log_text=log_text, hash_before=before, hash_after=after,
+                    saved_requested=save, flags=flags)
+    for f in flags:
+        log.warning("headless: %s", f)
+    return res

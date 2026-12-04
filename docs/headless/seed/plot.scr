@@ -1,0 +1,9 @@
+(setvar "CTAB" "A3.1 Ex Floor Plan")
+-EXPORT
+P
+C
+N
+C:/Users/bletch/AppData/Local/Temp/claude/s/434151044925/scratchpad/awad_tools/out/A31_v8.pdf
+(setvar "FILEDIA" 1)
+QUIT
+Y

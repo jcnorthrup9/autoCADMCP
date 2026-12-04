@@ -53,6 +53,25 @@ def test_nothing_in_the_package_saves_a_drawing():
     assert not offenders, "invariant 8 violated: " + ", ".join(offenders)
 
 
+def test_a_headless_save_is_spelled_only_behind_its_guard():
+    """Invariant 8's headless form. A script's `_.QSAVE` is a string, invisible to the scan
+    above, so this one scans string constants: the save command may appear only in
+    `cadkit/headless.py`, where `guard_save` limits it to a scratch copy."""
+    import re
+
+    pat = re.compile(r"\b_?\.?(Q?SAVE|SAVEAS)\b", re.I)
+    offenders = []
+    for py, tree in _sources():
+        if py.name == "headless.py" and py.parent.name == "cadkit":
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                for ln in node.value.splitlines():
+                    if pat.fullmatch(ln.strip()):
+                        offenders.append(f"{py.name}:{node.lineno} {ln.strip()!r}")
+    assert not offenders, "a save command outside cadkit.headless: " + ", ".join(offenders)
+
+
 def test_the_library_never_writes_to_stdout():
     offenders = []
     for py, tree in _sources():
