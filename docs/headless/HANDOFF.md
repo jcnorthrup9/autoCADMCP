@@ -48,6 +48,36 @@ headless for multi-file, xref or batch work, and exports while the user works.**
     - The console starts with **FILEDIA=0**.
     - QSAVE writes a `.bak` beside the copy. Step 2 must treat it as noise, not an edit.
 
+- **2026-12-04, step 2 done:**
+  - `cadkit/workspace.py`:
+    - `Workspace.create/load/stage/refresh_aliases/status/promotions`
+    - the manifest is `workspace.json`
+    - the xref listing runs through the console (`XREF_LISP`, `tblnext`)
+  - Each job file has **one canonical copy** at its job-relative path. If a host's saved xref
+    path doesn't reach that copy, an **alias** copy goes where the path points. Aliases are
+    refreshed from the canonical copy and are never promoted.
+  - Roles: target / resolution / alias. `status()` flags these:
+    - an edited resolution file
+    - an alias edited directly
+    - a conflict (the original also changed since staging)
+  - Lookup order for an xref:
+    - hints
+    - the saved path
+    - the host's folder
+    - a search of the job by filename. The search skips the workspace and `_claude`/`_working`,
+      and prefers a match inside the host's folder tree. More than one match is a refusal that
+      lists the candidates.
+  - `CADKIT_STATE` moves `_claude` (sidecars, plans, scratch); it must stay inside the job. This
+    settles the JohnExport conflict: for Awad, set it to `JohnExport/_claude`.
+  - INVARIANTS §8 and CONFIG.md are updated.
+  - Suite: 454 passing.
+  - Smoke-tested on the real Awad A3.1 (copied from the untouched `03 - CAD Files`):
+    - aliases were made for the plan and elevations (`.\` paths)
+    - the title block resolved as saved
+    - all three xrefs load from the scratch copies
+  - Not done: the Awad job's `.mcp.json` doesn't set `CADKIT_STATE` yet. The job root is
+    John's, so that's his edit or his OK.
+
 ## What to build (suggested order)
 1. **`cadkit/headless.py`**: a runner. Port it from `seed/Run-Acc.ps1` to Python `subprocess`:
    - Run `accoreconsole.exe /i <dwg> /s <scr> /l en-US`.

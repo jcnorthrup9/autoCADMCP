@@ -210,6 +210,18 @@ discipline is also what 60 of 107 writers lacked an undo for.
 
 Nothing plots to a plotter and nothing emails. **The user saves.**
 
+**The headless form (2026-12-04).** `cadkit.headless` runs `accoreconsole.exe`, and a script
+that edits must end in `_.QSAVE` or the edit is lost. So the invariant reads, exactly: **the
+server saves only scratch copies, never the user's drawing.**
+- `headless.guard_save` refuses a save unless the drawing is inside a named scratch root and
+  has no `.dwl` lock beside it.
+- `cadkit.workspace` builds that scratch root from copies.
+- A second structural test scans string constants: the save command may be spelled only in
+  `cadkit/headless.py`.
+- Moving an edit back into the job is the user's action. `Workspace.promotions()` lists what
+  changed and where it came from, and flags a conflict if the original also changed. It copies
+  nothing.
+
 ---
 
 ## A ninth, which the charter does not mention

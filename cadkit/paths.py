@@ -30,6 +30,12 @@ import os
 #: Set by the MCP server stanza; see .mcp.json.
 JOB_ENV = "CADKIT_JOB"
 SCRATCH_ENV = "CADKIT_SCRATCH"
+#: Moves the whole `<job>/_claude` root -- sidecars, plans and the default scratch -- for a job
+#: whose own rules forbid writing at its root. The Awad job (20-3383) is one: its owner's rule
+#: is "write only inside JohnExport", so there this is `<job>/JohnExport/_claude`. It must
+#: still be inside the job, because sidecars are the job's record (see SIDECAR.md).
+STATE_ENV = "CADKIT_STATE"
+STATE_REL = "_claude"
 
 #: Where permanent sidecars land, relative to JOB. The user's §8.3 call: these are the
 #: defensible record of a submittal, so they are in the job's git, not in scratch.
@@ -82,25 +88,35 @@ def resolve_job(job: str | os.PathLike | None = None,
 class Paths:
     """Resolved roots for one job. Create once, pass around."""
 
-    __slots__ = ("job", "scratch")
+    __slots__ = ("job", "state", "scratch")
 
     def __init__(self, job: str | os.PathLike | None = None,
                  scratch: str | os.PathLike | None = None,
                  env: dict | None = None,
-                 start: str | os.PathLike | None = None):
+                 start: str | os.PathLike | None = None,
+                 state: str | os.PathLike | None = None):
         env = os.environ if env is None else env
         self.job = resolve_job(job, env=env, start=start)
+        st = state or env.get(STATE_ENV)
+        if st:
+            st = str(st)
+            # A relative state root is relative to the JOB, not the server's cwd.
+            st = _norm(st if os.path.isabs(st) else os.path.join(self.job, st))
+            if not self.inside_job(st):
+                raise PathError(f"REFUSED: {STATE_ENV} must be inside the job ({self.job}); "
+                                f"got {st}. Sidecars are the job's record.")
+        self.state = st or os.path.join(self.job, STATE_REL)
         self.scratch = _norm(str(scratch or env.get(SCRATCH_ENV)
-                                 or os.path.join(self.job, SCRATCH_REL)))
+                                 or os.path.join(self.state, "scratch")))
 
     # -- derived roots --------------------------------------------------------
     @property
     def sidecars(self) -> str:
-        return os.path.join(self.job, SIDECAR_REL)
+        return os.path.join(self.state, "sidecars")
 
     @property
     def plans(self) -> str:
-        return os.path.join(self.job, PLAN_REL)
+        return os.path.join(self.state, "scratch", "plans")
 
     def ensure(self) -> "Paths":
         """Create scratch, plan and sidecar directories. Safe to call repeatedly."""
@@ -120,7 +136,7 @@ class Paths:
         return os.path.join(self.scratch, name)
 
     def __repr__(self) -> str:
-        return f"Paths(job={self.job!r}, scratch={self.scratch!r})"
+        return f"Paths(job={self.job!r}, state={self.state!r}, scratch={self.scratch!r})"
 
 
 def same_file(a: str | os.PathLike, b: str | os.PathLike) -> bool:

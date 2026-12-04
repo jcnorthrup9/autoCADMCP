@@ -120,3 +120,26 @@ def test_no_module_in_cadkit_derives_a_root_from_dunder_file():
     assert not offenders, (
         "these feed __file__ to a path builder, which is invariant 7's bug: "
         + ", ".join(offenders))
+
+
+def test_state_moves_sidecars_plans_and_scratch_together(tmp_path):
+    """A job whose owner forbids writes at its root (Awad: 'only inside JohnExport')."""
+    p = paths.Paths(job=tmp_path, env={paths.STATE_ENV: "JohnExport/_claude"})
+    root = os.path.join(str(tmp_path), "JohnExport", "_claude")
+    for d in (p.sidecars, p.plans, p.scratch):
+        assert d.startswith(root), d
+    assert not os.path.exists(os.path.join(str(tmp_path), "_claude"))
+
+
+def test_state_outside_the_job_is_refused(tmp_path):
+    job = tmp_path / "job"
+    job.mkdir()
+    with pytest.raises(paths.PathError, match="inside the job"):
+        paths.Paths(job=job, state=tmp_path / "elsewhere", env={})
+
+
+def test_scratch_still_overrides_state(tmp_path):
+    p = paths.Paths(job=tmp_path, env={paths.STATE_ENV: "X/_claude",
+                                       paths.SCRATCH_ENV: str(tmp_path / "S")})
+    assert p.scratch == str(tmp_path / "S")
+    assert p.sidecars.startswith(str(tmp_path / "X"))

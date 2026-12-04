@@ -20,17 +20,24 @@ exists to prevent.
 
 ```
 CADKIT_JOB      the job root. Required for the server.
-CADKIT_SCRATCH  where renders and state dumps go. Default <job>/_claude/scratch
+CADKIT_STATE    replaces <job>/_claude for everything below. Relative = relative to the job.
+                Must be inside the job. Default <job>/_claude
+CADKIT_SCRATCH  where renders, state dumps and headless workspaces go. Default <state>/scratch
+CADKIT_ACC      accoreconsole.exe, for headless runs (key acc_exe; acc_timeout, default 90 s)
 CADKIT_HOME     the autoCADMCP checkout, for the shim's import fallback
 CADKIT_LOG      DEBUG | INFO | WARNING | ERROR. Default INFO, to stderr.
 ```
 
-Derived, not configurable:
+`CADKIT_STATE` exists for a job whose owner forbids writing at its root. The Awad job (20-3383)
+is one: its rule is "write only inside `JohnExport`", so there it is `JohnExport/_claude`.
+
+Derived from the state root:
 
 | | |
 |---|---|
-| sidecars | `<job>/_claude/sidecars/<YYYY>/<MM>/` plus `index.jsonl` |
-| plans | `<job>/_claude/scratch/plans/` |
+| sidecars | `<state>/sidecars/<YYYY>/<MM>/` plus `index.jsonl` |
+| plans | `<state>/scratch/plans/` |
+| headless workspaces | `<scratch>/workspaces/<stamp>_<name>/` with `workspace.json` |
 
 Sidecars are in the job tree on purpose, so they are in the job's git. They are the record of
 what was changed and are meant to be defensible to a plan checker; see [SIDECAR.md](SIDECAR.md).
