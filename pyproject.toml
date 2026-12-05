@@ -16,6 +16,8 @@ dependencies = [
     "pywin32>=306; sys_platform == 'win32'",
     "pymupdf>=1.24",
     "pillow>=10.0",
+    # cad_compare: the pixel diff and its regions.
+    "numpy>=1.26",
 ]
 
 [project.optional-dependencies]

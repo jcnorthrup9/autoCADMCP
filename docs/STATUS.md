@@ -1,20 +1,23 @@
 # Status — read this first
 
-Last updated **2026-12-04**. Written to be picked up cold by a session with no memory of
+Last updated **2026-12-05**. Written to be picked up cold by a session with no memory of
 building this.
 
 **Newest (2026-12-04, branch `headless`): a second backend.** `cad_plan(backend="headless")`
 runs an AutoLISP script on a scratch copy through `accoreconsole.exe`, in its own process, so
 the user's AutoCAD is never touched. `cad_modify` and `cad_undo` follow the plan's backend, and
 `cad_render(backend="headless")` exports a layout of a scratch copy to PDF and proves its page
-size exactly as the live render does. The record of how it was built, what was measured and
-what is left (`cad_compare`, the playbook) is [headless/HANDOFF.md](headless/HANDOFF.md); the
-invariant changes are under §8 of [INVARIANTS.md](INVARIANTS.md). Suite: 521 passing.
+size exactly as the live render does. `cad_compare` (2026-12-05) overlays two renders -- red
+removed, blue added, numbered regions -- and with `workspace=` renders each sheet as the job
+has it against the scratch copy's, so the other sheets that load an edited xref can be shown
+to come back at 0. The record of how it was built, what was measured and what is left (the
+playbook) is [headless/HANDOFF.md](headless/HANDOFF.md); the invariant changes are under §8 of
+[INVARIANTS.md](INVARIANTS.md). Suite: 545 passing.
 
 ## Where things stand
 
 Built in one session on 2026-11-18 from [CHARTER.md](CHARTER.md), the design note that argued
-for it. All eight tools exist, all eight invariants are enforced, and the playbook is served
+for it. All eight tools exist (a ninth, `cad_compare`, came with the headless backend), all eight invariants are enforced, and the playbook is served
 through `cad_get_skill`.
 
 Since then, on 2026-11-25: **`cad_render` returns the picture**, not a filename. It comes back

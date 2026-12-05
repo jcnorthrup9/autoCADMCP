@@ -250,12 +250,14 @@ class Workspace:
 
     def stage(self, dwg: str, *, role: str = "target", nested: bool = True,
               hints: dict | None = None,
-              lister: Callable[[str], list[Xref]] | None = None) -> Entry:
+              lister: Callable[[str], list[Xref]] | None = None,
+              reached: list | None = None) -> Entry:
         """Copy `dwg` in, and every xref it needs so that it resolves inside the workspace.
 
         `lister(staged_path)` returns a drawing's xrefs; the default asks the console, about ten
         seconds a drawing. `nested` follows xrefs of xrefs (attachments only: an overlay inside
-        an xref is not loaded by AutoCAD either).
+        an xref is not loaded by AutoCAD either). `reached`, if given, collects the staged path
+        of every canonical copy this drawing loads, itself included -- already staged or not.
         """
         if role not in ("target", "resolution"):
             raise Refused(f"role must be target or resolution, not {role!r}")
@@ -268,6 +270,8 @@ class Workspace:
                 if host.staged in seen:
                     continue
                 seen.add(host.staged)
+                if reached is not None and host.staged not in reached:
+                    reached.append(host.staged)
                 for x in lister(self.path(host)):
                     if not is_top and x.overlay:
                         continue
@@ -278,6 +282,8 @@ class Workspace:
                                    f"({origin}); not staged, so it loads from there.")
                         continue
                     child = self._stage_file(origin, "resolution")
+                    if reached is not None and child.staged not in reached:
+                        reached.append(child.staged)
                     note = f"xref {x.name!r} of {host.staged} (saved as {x.path!r}, found by {how})"
                     if os.path.isabs(x.path) and _under(x.path, self.job):
                         self._flag(f"{note}: absolute path into the job, so the staged host will "

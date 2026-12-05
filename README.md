@@ -34,7 +34,7 @@ was built from, carried over as the origin document.
 a drafting folder, extracted, with the job-specific tables removed and the conventions collected
 into one config module.
 
-`cadmcp/` is the server: eight verb-shaped tools, not a mirror of the COM object model.
+`cadmcp/` is the server: nine verb-shaped tools, not a mirror of the COM object model.
 
 | Tool | Does |
 |---|---|
@@ -45,6 +45,7 @@ into one config module.
 | `cad_modify` | Applies a change. Always emits a sidecar + undo token |
 | `cad_undo` | Replays a sidecar backwards |
 | `cad_render` | Plots a layout, **proves the page size**, and returns the image itself. Crops by sheet inches or by **model** coordinates |
+| `cad_compare` | Before/after overlay of a sheet: red removed, blue added, every change a numbered region; with a workspace, renders the job's sheets against the scratch copy's and checks the sheets that should not have changed |
 | `cad_check` | The standing sheet invariants: device, media, CTB, origin, title block, viewport lock |
 
 `cad_query`, `cad_plan` and `cad_modify` take **code**, not a thousand enum parameters. That is

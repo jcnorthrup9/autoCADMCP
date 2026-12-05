@@ -363,6 +363,168 @@ def render(session, dwg: str | None, workspace: str | None, hints: dict | None =
     return out
 
 
+# ------------------------------------------------------------------ compare
+#: Overlays attached to one reply, changed sheets first. The rest keep their paths.
+COMPARE_ATTACH = 4
+
+
+def _sheet_origin(session, ws: Workspace, sheet: str) -> str:
+    """A job drawing's path, from either its job path or its staged copy in `ws`."""
+    sheet = os.path.abspath(sheet)
+    if _containing_workspace(session, sheet):
+        e = ws.entry_for_staged(sheet)
+        if e is None or not e.origin:
+            raise Refused(f"{sheet} is not a canonical copy in workspace {ws.root}; pass the "
+                          "job drawing's own path.", sheet=sheet)
+        return e.origin
+    if not os.path.isfile(sheet):
+        raise Refused(f"no such drawing: {sheet}")
+    return sheet
+
+
+def compare_sheets(session, workspace: str, sheets: list | None = None,
+                   hints: dict | None = None, *, layout: str | None = None,
+                   paper_window=None, dpi: int | None = None, html: bool = True,
+                   attach: bool = True) -> dict:
+    """Each sheet as the job has it (before) against the workspace's copy (after).
+
+    The before comes from a fresh staging of the job's own files, in a baseline workspace
+    that is thrown away afterwards; the after is the sheet staged into `workspace`, so it
+    loads the edited copies of its xrefs. A sheet that is a target of the workspace is
+    expected to change. Any other sheet is a SIDE-EFFECT check: it xrefs an edited file, and
+    must come back at 0 regions.
+
+    Refuses if an edited file's original changed since staging: the job copy would then not
+    be the "before" the edit was made from (it may already be the edit, promoted).
+    """
+    import time
+
+    from cadkit import compare, headless_render
+
+    ws = load_workspace(session, workspace)
+    st = ws.status()
+    rows = {r["staged"]: r for r in st["files"]}
+    edited = [e.staged for e in ws.entries if e.role != "alias" and rows[e.staged]["edited"]]
+    moved = [e.staged for e in ws.entries
+             if e.role != "alias" and rows[e.staged]["edited"] and rows[e.staged]["origin_changed"]]
+    if moved:
+        raise Refused("these edited files' originals have changed since they were staged, so "
+                      "the job no longer holds the 'before' (was an edit promoted already?): "
+                      + ", ".join(moved), changed=moved)
+    flags: list[str] = []
+    if not edited:
+        flags.append("NOTHING IS EDITED in this workspace: every sheet should compare at 0. "
+                     "That makes this run a control -- it proves the compare finds nothing "
+                     "when there is nothing -- not a check of an edit.")
+    if sheets:
+        origins = [_sheet_origin(session, ws, s) for s in sheets]
+    else:
+        origins = [e.origin for e in ws.entries if e.role == "target"]
+        if not origins:
+            raise Refused(f"workspace {ws.root} has no targets; pass sheets=.")
+    stamp = str(int(time.time() * 1000))
+    out_dir = os.path.join(ws.root, "_compare", stamp)
+    base = Workspace(root=os.path.join(ws.root, "_baseline_" + stamp), job=ws.job,
+                     created=time.strftime("%Y-%m-%dT%H:%M:%S"))
+    os.makedirs(base.root)
+    base.save()
+    results: list[dict] = []
+    seconds: list[float] = []
+    t0 = time.time()
+    try:
+        for origin in origins:
+            reached: list[str] = []
+            entry = ws.stage(origin, role="resolution", hints=hints,
+                             lister=_lister(session, ws), reached=reached)
+            ws.refresh_aliases()
+            bentry = base.stage(origin, role="target", hints=hints, lister=_lister(session, base))
+            for e in base.entries:
+                mine = ws.entry_for_origin(e.origin) if e.origin else None
+                if mine and mine.sha_staged != e.sha_staged and mine.staged not in edited:
+                    flags.append(f"{e.staged} changed in the job since the workspace staged it; "
+                                 "both sides load today's copy, so it is not part of the diff.")
+            after_dwg, before_dwg = ws.path(entry), base.path(bentry)
+            runs_a = os.path.join(ws.root, "_runs")
+            runs_b = os.path.join(base.root, "_runs")
+            if layout:
+                names, extra = [layout], []
+            else:
+                la = headless_render.plotted(
+                    headless_render.list_layouts(after_dwg, work_dir=runs_a, cfg=session.cfg),
+                    session.cfg)
+                lb = headless_render.plotted(
+                    headless_render.list_layouts(before_dwg, work_dir=runs_b, cfg=session.cfg),
+                    session.cfg)
+                names = [n for n in la if n in lb]
+                extra = ([f"layout(s) only after: {[n for n in la if n not in lb]}"]
+                         if set(la) - set(lb) else []) + \
+                        ([f"layout(s) only before: {[n for n in lb if n not in la]}"]
+                         if set(lb) - set(la) else [])
+                if not names:
+                    #: An edited xref is a target too, and usually has only Model: it is seen
+                    #: through the sheets that load it, so it is skipped, not refused.
+                    flags.append(f"{os.path.basename(origin)}: no plotted layout on both sides "
+                                 f"(after {la}, before {lb}); not compared. If it is an xref, "
+                                 "name the sheets that load it in sheets=.")
+                    continue
+            role = "target" if entry.role == "target" else "side_effect"
+            affected = [r for r in reached if r in edited]
+            stem = os.path.splitext(os.path.basename(origin))[0]
+            for name in names:
+                kw = dict(layout=name, attach=False, cfg=session.cfg)
+                rb = headless_render.render(before_dwg, out_dir, work_dir=runs_b,
+                                            stem=f"{stem}_before", **kw)
+                ra = headless_render.render(after_dwg, out_dir, work_dir=runs_a,
+                                            stem=f"{stem}_after", **kw)
+                seconds += rb["console_seconds"] + ra["console_seconds"]
+                c = compare.compare(rb["pdf"], ra["pdf"], out_dir, paper_window=paper_window,
+                                    dpi=dpi, title=f"{os.path.basename(origin)} / {name}",
+                                    html=html, attach=attach, cfg=session.cfg, stem=stem)
+                rf = list(extra) + c.pop("flags")
+                if role == "side_effect" and edited and not affected:
+                    rf.append("this sheet loads none of the edited files, so it could only "
+                              "come back 0; it checks nothing about the edit.")
+                if role == "side_effect" and c["count"]:
+                    rf.append(f"SIDE EFFECT: {c['count']} changed region(s) on a sheet that "
+                              f"was not a target. Look at each before promoting {affected}.")
+                if role == "target" and edited and not c["count"]:
+                    rf.append(f"the edit does not show on {name!r}: 0 regions on a target.")
+                results.append({"sheet": origin, "layout": name, "role": role,
+                                "loads_edited": affected, "media": ra["media"], **c,
+                                "flags": rf})
+    finally:
+        shutil.rmtree(base.root, ignore_errors=True)
+
+    if not results:
+        raise Refused("nothing was compared: none of the sheets has a plotted layout. Name "
+                      "the sheets that show the edit in sheets=.", flags=flags)
+    #: Changed sheets' pictures first; the cap keeps a many-sheet reply sendable.
+    sent = 0
+    for r in sorted(results, key=lambda r: -r["count"]):
+        att = r.get("attach")
+        if not att:
+            continue
+        if att.get("attachable") and sent < COMPARE_ATTACH and (r["count"] or not sent):
+            sent += 1
+        else:
+            att["attachable"] = False
+            att.setdefault("why", f"only {COMPARE_ATTACH} overlays go inline per reply; "
+                                  "the PNG and the viewer are on disk.")
+    side = [r for r in results if r["role"] == "side_effect"]
+    out = {"backend": BACKEND, "workspace": ws.root, "edited": edited, "out_dir": out_dir,
+           "compares": results, "console_seconds": round(sum(seconds), 1),
+           "seconds": round(time.time() - t0, 1)}
+    if side:
+        out["side_effects_clear"] = all(r["count"] == 0 and r["zero_is_meaningful"]
+                                        for r in side)
+    for r in results:
+        flags += [f"{os.path.basename(r['sheet'])} / {r['layout']}: {f}" for f in r["flags"]]
+    out["verdict"] = "; ".join(f"{os.path.basename(r['sheet'])} / {r['layout']} ({r['role']}): "
+                               f"{r['verdict']}" for r in results)
+    out["flags"] = list(dict.fromkeys(flags))
+    return out
+
+
 # ------------------------------------------------------------------ undo
 def _inverse(ops: list) -> list:
     """The ops that describe going back, for the undo's own sidecar."""

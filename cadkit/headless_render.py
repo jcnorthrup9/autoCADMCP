@@ -113,26 +113,37 @@ def export_status(log_text: str | None) -> str:
 def choose_layout(layouts: list[dict], name: str | None, cfg: Config) -> tuple[dict, list[str]]:
     """The layout to export, and flags. The live side's rules: plotted layouts only, never
     `[0]` silently, and a name that is not there is a refusal listing the ones that are."""
-    plotted = [l for l in layouts if l["name"] != MODEL and not cfg.skip_layout.search(l["name"])]
-    names = [l["name"] for l in plotted]
+    names = plotted(layouts, cfg)
+    plotted_ = [l for l in layouts if l["name"] in names]
     if name:
         if name.strip().lower() == MODEL.lower():
             raise Refused("backend='headless' does not render Model: -EXPORT's prompts differ "
                           "in model space. Render the layout whose viewport shows the area -- "
                           "model_window= finds it for you.", **({"layouts": names} if names else {}))
-        hit = [l for l in plotted if l["name"] == name]
+        hit = [l for l in plotted_ if l["name"] == name]
         if not hit:
             raise Refused(f"no plotted layout named {name!r}; have {names}", layout=name)
         return hit[0], []
-    if not plotted:
+    if not plotted_:
         raise Refused("this drawing has no plotted layouts", layouts=[l["name"] for l in layouts])
     flags = []
-    if len(plotted) > 1:
+    if len(plotted_) > 1:
         flags.append(f"no layout given; rendered {names[0]!r} (first by tab order) of {names}")
-    return plotted[0], flags
+    return plotted_[0], flags
+
+
+def plotted(layouts: list[dict], cfg: Config) -> list[str]:
+    """The layout names a render may choose from, in tab order: not Model, not skipped."""
+    return [l["name"] for l in layouts if l["name"] != MODEL and not cfg.skip_layout.search(l["name"])]
 
 
 # ------------------------------------------------------------------ the render
+def list_layouts(staged: str, *, work_dir: str, cfg: Config | None = None) -> list[dict]:
+    """Every layout of `staged`, in tab order. One console run."""
+    cfg = cfg or Config()
+    return parse_layouts(_run(staged, LAYOUTS_LISP, work_dir, cfg, "listing").log_text)
+
+
 def _run(staged: str, body: list[str], work_dir: str, cfg: Config, what: str):
     r = headless.run(staged, body, save=False, work_dir=work_dir, cfg=cfg)
     if not r.ok:

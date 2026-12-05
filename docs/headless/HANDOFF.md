@@ -168,6 +168,48 @@ headless for multi-file, xref or batch work, and exports while the user works.**
   - Tests: `tests/test_headless_render.py` (14, a fake console whose drawing is JSON and whose
     `-EXPORT` writes a real PDF of the layout's paper). Suite: 521 passing.
 
+- **2026-12-05, step 5 done: `cad_compare`.**
+  - `cadkit/compare.py` ports `seed/overlay.py`; `cadkit/compare_template.html` is the seed's
+    viewer, unchanged, read through `importlib.resources` (a path from `__file__` is
+    invariant 7's bug). Regions come back in sheet inches from the BOTTOM-LEFT as
+    `paper_window`s, so one can be passed straight back (here, or to `cad_render`) to zoom.
+  - Two modes. `before=`/`after=`: two PDFs on the same paper (different paper is refused).
+    `workspace=`: `cadmcp.headless.compare_sheets` renders each sheet twice -- before from a
+    fresh staging of the job's files in a throwaway `_baseline_<ms>` workspace, after from
+    the sheet staged into the workspace, so it loads the edited xref copies -- every plotted
+    layout on both sides. `sheets=` defaults to the targets; any other sheet is a
+    **side-effect check** and `side_effects_clear` says whether all came back at 0. A target
+    with no plotted layout (an edited xref has only Model) is skipped with a flag.
+  - **A 0 carries its proof**: `ink_pct` of both pages, `changed_px`, the specks discarded
+    (`noise_discarded`), and `zero_is_meaningful`, false and flagged for a blank page, the
+    same file twice, or byte-identical PDFs. A workspace with nothing edited is flagged as a
+    control run. Refused: an edited file whose original changed since staging (the job no
+    longer holds the "before"; perhaps the edit was promoted).
+  - The sent overlay is ~1400 px of a 7200 px sheet, where a hairline would average away:
+    the red/blue masks are dilated by the downscale factor first, and the numbers and legend
+    are drawn after the resize, sized from the image (not the dpi).
+  - `Workspace.stage(reached=)` collects every canonical copy a drawing loads, which is how a
+    result says which edited files a sheet actually sees (`loads_edited`); a side-effect
+    sheet that loads none is flagged, since it could only come back 0.
+  - numpy is now a declared dependency (it was only installed by chance).
+  - Verified for real over stdio on the throwaway job (18-Ajit A4.1, plus A4.2 = a copy of
+    it, as a second sheet that loads the same plan):
+    - control, nothing edited: both layouts **0 changed pixels** -- two separate
+      `-EXPORT`s of an unedited sheet are pixel-identical, so a 0 here is real;
+    - a circle added to the Floor Plans xref by a headless `cad_modify`: 1 added region on
+      A4.1's plan layout, exactly where it is (half of it, clipped by the viewport edge, as
+      the sheet really shows it), 0 on the elevation layout; A4.2 flagged SIDE EFFECT with
+      the same region, `side_effects_clear: false`; two image blocks; the job unchanged.
+    - ~58 s for 2 sheets x 2 layouts: 25 s of console, the rest staging and ~4.5 s of
+      rasterizing per compare. PNG `optimize=True` for the viewer had been 4.4 s of an 8 s
+      compare, for a few percent of size; dropped.
+  - Tests: `tests/test_compare.py` (24): PDFs drawn with pymupdf for the core, and a fake
+    console whose xrefs draw only inside the host's `clip` (a stand-in for the viewport), so
+    one plan edit shows on one sheet and not the next. Suite: 545 passing.
+  - Not done: finding "every other sheet that xrefs an edited file" for the caller. It
+    would mean an xref listing of every DWG in the job (one console run each); the tool
+    says so and takes `sheets=`.
+
 ## What to build (suggested order)
 1. **`cadkit/headless.py`**: a runner. Port it from `seed/Run-Acc.ps1` to Python `subprocess`:
    - Run `accoreconsole.exe /i <dwg> /s <scr> /l en-US`.

@@ -90,13 +90,14 @@ def test_the_return_annotation_still_declares_content_blocks():
 
 
 def test_no_other_tool_claims_to_return_content():
-    """Only the render returns blocks. A stray `Image` in another tool's return annotation
-    would turn its payload into a content block and drop any schema it publishes."""
+    """Only the render and the compare return blocks. A stray `Image` in another tool's return
+    annotation would turn its payload into a content block and drop any schema it publishes."""
     from mcp.server.mcpserver.utilities.func_metadata import _returns_content
 
     import typing
 
     for fn in entry.TOOL_FUNCS:
-        if fn is entry.cad_render:
+        if fn in (entry.cad_render, entry.cad_compare):
+            assert _returns_content(typing.get_type_hints(fn)["return"]), fn.__name__
             continue
         assert not _returns_content(typing.get_type_hints(fn)["return"]), fn.__name__

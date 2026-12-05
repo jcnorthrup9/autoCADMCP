@@ -17,7 +17,7 @@ import pytest
 from .stdio import Server
 
 EXPECTED_TOOLS = {"cad_context", "cad_get_skill", "cad_query", "cad_plan",
-                  "cad_modify", "cad_undo", "cad_render", "cad_check"}
+                  "cad_modify", "cad_undo", "cad_render", "cad_compare", "cad_check"}
 
 
 @pytest.fixture
@@ -39,7 +39,7 @@ def test_the_instructions_tell_the_model_the_order(client):
     assert "never saves" in text
 
 
-def test_all_eight_tools_are_registered(client):
+def test_all_nine_tools_are_registered(client):
     client.send("tools/list")
     tools = client.read()["result"]["tools"]
     assert {t["name"] for t in tools} == EXPECTED_TOOLS

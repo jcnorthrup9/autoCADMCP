@@ -591,6 +591,46 @@ def cad_render(session: Session, dwg: str | None = None, layout: str | None = No
     return out
 
 
+# ====================================================================== 7b. compare
+def _compare_dir(session: Session, after: str) -> str:
+    """Beside the after render if that is in our scratch; else the scratch's `_compare`.
+    Never the job folder."""
+    d = os.path.dirname(os.path.abspath(after))
+    scratch = os.path.abspath(session.paths.scratch)
+    if os.path.normcase(d + os.sep).startswith(os.path.normcase(scratch.rstrip(os.sep) + os.sep)):
+        return d
+    return os.path.join(scratch, "_compare")
+
+
+@envelope
+def cad_compare(session: Session, before: str | None = None, after: str | None = None,
+                workspace: str | None = None, sheets: list | None = None,
+                layout: str | None = None, paper_window: list | None = None,
+                dpi: int | None = None, title: str | None = None, html: bool = True,
+                attach: bool = True, xref_hints: dict | None = None) -> dict:
+    """Before/after overlay: two PDFs, or a workspace's sheets against the job's."""
+    from cadkit import compare as cmp
+
+    if workspace:
+        if before or after:
+            raise Refused("pass before=/after= (two PDFs) or workspace= (render and compare "
+                          "its sheets), not both.")
+        out = hl.compare_sheets(session, workspace, sheets, xref_hints, layout=layout,
+                                paper_window=paper_window, dpi=dpi, html=html, attach=attach)
+    else:
+        if not (before and after):
+            raise Refused("cad_compare needs before= and after= (PDFs, e.g. two cad_render "
+                          "'pdf' paths), or workspace= to render and compare its sheets.")
+        if sheets or layout or xref_hints:
+            raise Refused("sheets=, layout= and xref_hints= are for workspace=; with two "
+                          "PDFs there is nothing to render.")
+        out = cmp.compare(before, after, _compare_dir(session, after), paper_window=paper_window,
+                          dpi=dpi, title=title or "", html=html, attach=attach,
+                          cfg=session.cfg)
+    out["flags"] = list(out.get("flags") or [])
+    return out
+
+
 # ====================================================================== 8. check
 @envelope
 def cad_check(session: Session, dwg: str | None = None, paths: list | None = None,
@@ -626,5 +666,6 @@ TOOLS = {
     "cad_modify": cad_modify,
     "cad_undo": cad_undo,
     "cad_render": cad_render,
+    "cad_compare": cad_compare,
     "cad_check": cad_check,
 }

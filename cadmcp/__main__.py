@@ -327,6 +327,50 @@ def _image_blocks(payload: Any) -> list[Image]:
     return [Image(path=path)]
 
 
+async def cad_compare(before: str | None = None, after: str | None = None,
+                      workspace: str | None = None, sheets: list[str] | None = None,
+                      layout: str | None = None, paper_window: list[float] | None = None,
+                      dpi: int | None = None, title: str | None = None, html: bool = True,
+                      attach: bool = True,
+                      xref_hints: dict[str, str] | None = None) -> list[dict | Image]:
+    """Before/after overlay of a sheet: RED = removed, BLUE = added, grey = unchanged, every
+    change grouped into a NUMBERED REGION. LOOK AT THE OVERLAY -- it is how an edit is
+    reviewed, and how you find the change you did not mean to make.
+
+    Two ways to call it:
+
+    * `before=`, `after=`: two PDFs (e.g. the `pdf` of two `cad_render` calls) on the same
+      paper. Different paper is refused.
+    * `workspace=`: render and compare in the console (headless). Each sheet is rendered as
+      the job has it (before; staged fresh and thrown away) and as the workspace has it
+      (after; loading the edited copies of its xrefs), every plotted layout unless `layout=`.
+      `sheets=` defaults to the workspace's targets. ADD EVERY OTHER SHEET THAT XREFS AN
+      EDITED FILE: those are side-effect checks, and must come back at 0 regions --
+      `side_effects_clear` says whether they did. This tool cannot find those sheets for you.
+
+    Each region has a `paper_window` in sheet inches from the bottom-left: pass it back as
+    `paper_window=` (here, or to `cad_render`) to look closer, and raise `dpi` (default 200)
+    for fine detail. `kind` is added / removed / changed.
+
+    A 0 is a claim, so it comes with what it rests on: `ink_pct` of each page, `changed_px`,
+    the specks discarded (`noise_discarded`), and `zero_is_meaningful` -- false, and flagged,
+    for a blank page, the same file twice, or byte-identical PDFs. A workspace with nothing
+    edited is a control run: everything should be 0.
+
+    Writes an overlay PDF and a self-contained HTML viewer (overlay / swipe / blink / side by
+    side; `html=false` skips it) into scratch, never the job. The overlay comes back as an
+    image block; with several sheets, changed ones first, up to 4.
+    """
+    payload = await _run(srv.cad_compare, before=before, after=after, workspace=workspace,
+                         sheets=sheets, layout=layout, paper_window=paper_window, dpi=dpi,
+                         title=title, html=html, attach=attach, xref_hints=xref_hints)
+    blocks: list = []
+    if isinstance(payload, dict):
+        for item in [payload, *(payload.get("compares") or [])]:
+            blocks += _image_blocks(item)
+    return [payload, *blocks]
+
+
 async def cad_check(dwg: str | None = None, paths: list[str] | None = None,
                     baseline_tag: str | None = None,
                     capture_baseline: str | None = None) -> dict:
@@ -343,7 +387,7 @@ async def cad_check(dwg: str | None = None, paths: list[str] | None = None,
 
 
 TOOL_FUNCS = (cad_context, cad_get_skill, cad_query, cad_plan, cad_modify, cad_undo,
-              cad_render, cad_check)
+              cad_render, cad_compare, cad_check)
 
 INSTRUCTIONS = """\
 An AutoCAD server whose job is to make the right thing easy and the wrong thing hard.
@@ -356,6 +400,8 @@ Two backends. Live (default) drives the drawing open in AutoCAD: quick queries a
 edits. cad_plan(backend="headless") runs an AutoLISP script on a scratch copy in a separate
 accoreconsole process: multi-file, xref and batch work while the user keeps working. It saves
 the scratch copy only; copying an edit back into the job is the user's action.
+cad_compare overlays before and after; with workspace= it renders the job's sheets against
+the scratch copy's, and every other sheet that loads an edited xref should come back at 0.
 
 Four habits this server is built to enforce:
   * Confirm on a render. Geometry narrows a shortlist; a picture decides.

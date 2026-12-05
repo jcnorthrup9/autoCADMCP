@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sheet compare</title>
+<style>
+  :root { --bar: #1f2328; --ink: #e6e6e6; --acc: #f08c00; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; font: 13px/1.3 system-ui, Segoe UI, sans-serif; background: #8a8f96; }
+  #bar { position: fixed; inset: 0 0 auto 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center;
+         padding: 7px 12px; background: var(--bar); color: var(--ink); }
+  #bar b { font-weight: 600; }
+  .grp { display: flex; gap: 4px; align-items: center; }
+  button { font: inherit; color: var(--ink); background: #33393f; border: 1px solid #4a5158; border-radius: 4px; padding: 3px 9px; cursor: pointer; }
+  button.on { background: var(--acc); border-color: var(--acc); color: #111; }
+  #regs button { min-width: 26px; padding: 3px 5px; }
+  #legend span { display: inline-block; width: 11px; height: 11px; margin: 0 4px -1px 8px; border-radius: 2px; }
+  #view { position: fixed; inset: 0; overflow: hidden; cursor: grab; }
+  #view.drag { cursor: grabbing; }
+  #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .pane { position: absolute; top: 0; background: #fff; box-shadow: 0 2px 12px #0005; }
+  .pane img { position: absolute; left: 0; top: 0; display: block; image-rendering: auto; user-select: none; -webkit-user-drag: none; }
+  .tag { position: absolute; top: -34px; left: 0; color: #fff; font-weight: 600; font-size: 22px; }
+  svg.boxes { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+  svg.boxes rect { fill: none; stroke: var(--acc); }
+  svg.boxes text { fill: var(--acc); font-weight: 700; }
+  #swipeline { position: absolute; top: 0; width: 0; border-left: 2px solid var(--acc); pointer-events: none; }
+  #state { position: fixed; right: 12px; bottom: 10px; z-index: 5; background: #000a; color: #fff; padding: 4px 10px; border-radius: 4px; font-weight: 600; }
+  #help { color: #aab; }
+</style>
+</head>
+<body>
+<div id="bar">
+  <b id="ttl"></b>
+  <div class="grp" id="modes">
+    <button data-m="overlay">Overlay</button><button data-m="swipe">Swipe</button>
+    <button data-m="blink">Blink</button><button data-m="side">Side by side</button>
+  </div>
+  <div class="grp" id="swipectl" hidden>before <input id="swipe" type="range" min="0" max="1000" value="500"> after</div>
+  <div class="grp"><button id="fit">Fit</button><label><input type="checkbox" id="showboxes" checked> boxes</label></div>
+  <div class="grp" id="regs">Changes:</div>
+  <div id="legend"><span style="background:#d71919"></span>removed <span style="background:#005feb"></span>added <span style="background:#aaa"></span>unchanged</div>
+  <div id="help">wheel = zoom · drag = pan · space = flip (blink) · ←/→ = prev/next change</div>
+</div>
+<div id="view"><div id="world"></div></div>
+<div id="state"></div>
+<script>
+const D = /*DATA*/null;
+const $ = s => document.querySelector(s);
+const view = $("#view"), world = $("#world"), state = $("#state");
+const W = D.w, H = D.h, GAP = Math.round(W * 0.03);
+let mode = "overlay", tf = { s: 1, x: 0, y: 0 }, blinkT = null, showAfter = true, cur = -1;
+$("#ttl").textContent = D.title;
+document.title = "Compare: " + D.title;
+
+function img(b64) { const i = new Image(); i.src = "data:image/png;base64," + b64; i.width = W; i.height = H; i.draggable = false; return i; }
+const IM = { before: img(D.before), after: img(D.after), overlay: img(D.overlay) };
+
+function boxes() {
+  const ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), m = D.dpi * 0.06, sw = Math.max(3, D.dpi / 50);
+  s.setAttribute("class", "boxes"); s.setAttribute("width", W); s.setAttribute("height", H);
+  D.regions.forEach(([x0, y0, x1, y1], i) => {
+    const r = document.createElementNS(ns, "rect");
+    Object.entries({ x: x0 - m, y: y0 - m, width: x1 - x0 + 2 * m, height: y1 - y0 + 2 * m, "stroke-width": sw }).forEach(([k, v]) => r.setAttribute(k, v));
+    const t = document.createElementNS(ns, "text");
+    t.setAttribute("x", x0 - m); t.setAttribute("y", y0 - m - sw * 2); t.setAttribute("font-size", D.dpi * 0.18); t.textContent = i + 1;
+    s.append(r, t);
+  });
+  s.style.display = $("#showboxes").checked ? "" : "none";
+  return s;
+}
+function pane(left, imgs, tag) {
+  const p = document.createElement("div"); p.className = "pane";
+  Object.assign(p.style, { left: left + "px", width: W + "px", height: H + "px" });
+  imgs.forEach(i => p.append(i));
+  if (tag) { const t = document.createElement("div"); t.className = "tag"; t.textContent = tag; t.style.fontSize = (D.dpi * 0.2) + "px"; t.style.top = -(D.dpi * 0.3) + "px"; p.append(t); }
+  p.append(boxes());
+  return p;
+}
+function worldW() { return mode === "side" ? 2 * W + GAP : W; }
+
+function build() {
+  world.replaceChildren(); clearInterval(blinkT); blinkT = null;
+  Object.values(IM).forEach(i => { i.style.clipPath = ""; i.style.visibility = ""; });
+  $("#swipectl").hidden = mode !== "swipe";
+  document.querySelectorAll("#modes button").forEach(b => b.classList.toggle("on", b.dataset.m === mode));
+  if (mode === "overlay") { world.append(pane(0, [IM.overlay])); state.textContent = "OVERLAY"; }
+  if (mode === "side") {
+    world.append(pane(0, [IM.before], "BEFORE"), pane(W + GAP, [IM.after], "AFTER")); state.textContent = "SIDE BY SIDE";
+  }
+  if (mode === "swipe") {
+    const p = pane(0, [IM.before, IM.after]); const ln = document.createElement("div"); ln.id = "swipeline"; ln.style.height = H + "px";
+    p.append(ln); world.append(p); swipe();
+  }
+  if (mode === "blink") {
+    world.append(pane(0, [IM.before, IM.after])); showAfter = true; flip(true);
+    blinkT = setInterval(() => flip(), 600);
+  }
+  apply();
+}
+function swipe() {
+  const f = $("#swipe").value / 1000, x = f * W;
+  IM.after.style.clipPath = `inset(0 0 0 ${x}px)`;
+  const ln = $("#swipeline"); if (ln) ln.style.left = x + "px";
+  state.textContent = "◀ BEFORE | AFTER ▶";
+}
+function flip(keep) {
+  if (!keep) showAfter = !showAfter;
+  IM.after.style.visibility = showAfter ? "" : "hidden";
+  state.textContent = showAfter ? "AFTER" : "BEFORE";
+}
+
+function apply() { world.style.transform = `translate(${tf.x}px,${tf.y}px) scale(${tf.s})`; }
+function fit() {
+  const vw = view.clientWidth, vh = view.clientHeight - 60, ww = worldW(), wh = H + D.dpi * 0.4;
+  tf.s = Math.min(vw / ww, vh / wh) * 0.97; tf.x = (vw - ww * tf.s) / 2; tf.y = 60 + D.dpi * 0.3 * tf.s + (vh - wh * tf.s) / 2; apply();
+}
+function goto(i) {
+  if (!D.regions.length) return;
+  cur = (i + D.regions.length) % D.regions.length;
+  const [x0, y0, x1, y1] = D.regions[cur], pad = D.dpi * 1.2;
+  const vw = view.clientWidth, vh = view.clientHeight - 60;
+  tf.s = Math.min(vw / (x1 - x0 + 2 * pad), vh / (y1 - y0 + 2 * pad), 1.5);
+  tf.x = vw / 2 - (x0 + x1) / 2 * tf.s; tf.y = 60 + vh / 2 - (y0 + y1) / 2 * tf.s; apply();
+  document.querySelectorAll("#regs button").forEach((b, k) => b.classList.toggle("on", k === cur));
+}
+
+D.regions.forEach((_, i) => { const b = document.createElement("button"); b.textContent = i + 1; b.onclick = () => goto(i); $("#regs").append(b); });
+if (!D.regions.length) $("#regs").append(" none");
+document.querySelectorAll("#modes button").forEach(b => b.onclick = () => { mode = b.dataset.m; build(); if (mode === "side") fit(); });
+$("#swipe").oninput = swipe;
+$("#fit").onclick = fit;
+$("#showboxes").onchange = () => document.querySelectorAll("svg.boxes").forEach(s => s.style.display = $("#showboxes").checked ? "" : "none");
+
+view.addEventListener("wheel", e => {
+  e.preventDefault(); const k = Math.exp(-e.deltaY * 0.0015), s = Math.min(Math.max(tf.s * k, 0.02), 8);
+  tf.x = e.clientX - (e.clientX - tf.x) * s / tf.s; tf.y = e.clientY - (e.clientY - tf.y) * s / tf.s; tf.s = s; apply();
+}, { passive: false });
+let drag = null;
+view.addEventListener("pointerdown", e => { drag = { x: e.clientX - tf.x, y: e.clientY - tf.y }; view.classList.add("drag"); view.setPointerCapture(e.pointerId); });
+view.addEventListener("pointermove", e => { if (drag) { tf.x = e.clientX - drag.x; tf.y = e.clientY - drag.y; apply(); } });
+view.addEventListener("pointerup", () => { drag = null; view.classList.remove("drag"); });
+addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" && e.target.type === "range") return;
+  if (e.code === "Space") { e.preventDefault(); if (mode !== "blink") { mode = "blink"; build(); } clearInterval(blinkT); blinkT = null; flip(); }
+  if (e.key === "ArrowRight") goto(cur + 1);
+  if (e.key === "ArrowLeft") goto(cur - 1);
+});
+addEventListener("resize", () => {});
+build(); fit();
+</script>
+</body>
+</html>
