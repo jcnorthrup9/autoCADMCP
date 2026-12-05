@@ -16,6 +16,15 @@ Keep it in the playbook, not in a separate SKILL.md: two copies drift (playbook 
 `cadmcp/skills/index.json` with `skill.write_index` afterwards (`tests/test_skill.py` checks
 it). The MCP server must be restarted to load steps 4-5.
 
+**After step 6: PJC office standards.** The office now has written drawing standards. John wants the
+server to enforce them; see `OneDrive\...\02 - Materials\PJC STANDARDS LIBRARY\00 - Library Admin\HANDOFF -
+2026-12-05 office standards.md`, "MCP tie-in". In short:
+- Read a `pjc_standards.toml` kept beside the Office Standards.
+- Add `cad_check` rules: non-Arial text styles, text under 3/32" printed at the viewport scale, layouts not on `PJCPlot.ctb`.
+- Make `cad_render(backend="headless")` refuse a PDF whose console log says "Substituting" or "Missing font".
+- Default new text to `Arial Baltic` at the viewport's height.
+- Revision deltas: turn `cad_compare` regions into clouds plus a `Delta` block, and add the delta row across the set.
+
 ## Why
 On 2026-12-03/04, all the Awad TP-comment revisions on A3.1 were done **headlessly** with AutoCAD 2025's
 `accoreconsole.exe`, on scratch copies, while John kept working in the GUI. The `cad_*` server
