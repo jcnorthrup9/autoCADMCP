@@ -3,6 +3,19 @@
 Written 2026-12-04 at the end of the Awad Residence session (job 20-3383). The next session starts
 cold, in `D:\20_Experiments\autoCADMCP`. **Read `docs/STATUS.md` first, then this.**
 
+## Start here (2026-12-05)
+Steps 1-5 are done and committed on branch `headless` (last: `ccac84b`, `cad_compare`). **Only
+step 6 is left: the playbook.** `cadmcp/skills/playbook.md` is this server's skill -- what
+`cad_get_skill` serves, and what the writers refuse to run without -- and it says nothing about
+the headless backend or `cad_compare` yet. What to add:
+- When to use which backend (the rule under "Why" below).
+- The pitfalls under "Headless pitfalls", plus those found in steps 3-5 (the progress entries).
+- The review loop: `cad_plan`/`cad_modify` headless -> `cad_render` -> `cad_compare(workspace=,
+  sheets=[every other sheet that xrefs the edited file])`, and promotion as the user's act.
+Keep it in the playbook, not in a separate SKILL.md: two copies drift (playbook 37). Re-freeze
+`cadmcp/skills/index.json` with `skill.write_index` afterwards (`tests/test_skill.py` checks
+it). The MCP server must be restarted to load steps 4-5.
+
 ## Why
 On 2026-12-03/04, all the Awad TP-comment revisions on A3.1 were done **headlessly** with AutoCAD 2025's
 `accoreconsole.exe`, on scratch copies, while John kept working in the GUI. The `cad_*` server
