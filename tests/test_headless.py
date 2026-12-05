@@ -27,6 +27,8 @@ FAKE = textwrap.dedent(r'''
     if chunks:
         path = re.sub(r'\\(.)', r'\1', "".join(chunks))
         open(path, "w").write("logged " + dwg.replace("\\", "/") + "\n")
+    if "PLOTLOG" in text:
+        open("plot.log", "a").write("plotted\n")   # -EXPORT does this, relative to its cwd
     if "HANG" in text:
         time.sleep(60)
     if "_.QSAVE" in text.splitlines():
@@ -118,6 +120,15 @@ def test_a_read_only_run_reports_ok_and_leaves_the_drawing_alone(env):
     assert any("QUIT" in ln for ln in r.stdout_tail)
     assert not any("\0" in ln for ln in r.stdout_tail)
     assert os.path.dirname(r.script) == str(env["tmp"] / "w")
+
+
+def test_the_console_runs_in_the_work_dir_so_its_plot_log_lands_there(env, monkeypatch):
+    elsewhere = env["tmp"] / "server_cwd"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    headless.run(env["dwg"], "PLOTLOG", exe=env["exe"], work_dir=env["tmp"] / "w")
+    assert (env["tmp"] / "w" / "plot.log").exists()
+    assert not os.listdir(elsewhere)
 
 
 def test_a_saving_run_changes_only_the_scratch_copy(env):

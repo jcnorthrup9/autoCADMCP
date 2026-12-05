@@ -16,8 +16,14 @@ diffs to zero, and `tests/test_entdump.py` pins that a zero here is a real zero.
 
 What is dumped:
 
-* every entity `entnext` walks: model space and every layout's paper space, sub-entities
-  (attributes, old-style vertices) included
+* every entity `entnext` walks: model space and the CURRENT layout's paper space only,
+  sub-entities (attributes, old-style vertices) included
+* every layout's paper space, through `(ssget "_X" '((67 . 1)))`, with each entity's
+  attributes or vertices up to its SEQEND. Without this a body that switched CTAB showed one
+  sheet's paper space as deleted and another's as created -- 108 ops for a bare
+  `(setvar "CTAB" ...)` on a real sheet. (`tblnext` does not list `*Paper_Space<n>` records
+  at all, so the block walk below cannot reach them.) The current layout's entities are
+  reached twice; `parse` keeps one
 * the entities of every block definition, and its BLOCK header -- except xrefs and
   xref-dependent blocks, whose contents belong to another file
 * LAYER, LTYPE, STYLE and DIMSTYLE records, except xref-dependent ones
@@ -86,10 +92,16 @@ DUMP_LISP = [
     "  (if (vl-catch-all-error-p r)",
     "    (write-line (strcat \"!ERR \" (vl-catch-all-error-message r)) ckd:f))",
     "  (setq ckd:c (1+ ckd:c)) (if (>= ckd:c %d) (ckd:o)))" % PART,
-    "(defun ckd:dump (path / e b n nm tn)",
+    "(defun ckd:dump (path / e b n nm tn ss i)",
     "  (setq ckd:p path ckd:k 0 ckd:f nil) (ckd:o)",
     "  (setq e (entnext))",
     "  (while e (ckd:x e) (setq e (entnext e)))",
+    ";; entnext stops at the CURRENT layout's paper space. Every layout's, with sub-entities:",
+    "  (if (setq ss (ssget \"_X\" '((67 . 1))))",
+    "    (repeat (setq i (sslength ss)) (setq e (ssname ss (setq i (1- i)))) (ckd:x e)",
+    "      (if (= 1 (cdr (assoc 66 (entget e))))",
+    "        (while (and (setq e (entnext e))",
+    "                    (progn (ckd:x e) (/= \"SEQEND\" (cdr (assoc 0 (entget e))))))))))",
     "  (setq b (tblnext \"BLOCK\" T))",
     "  (while b (setq nm (cdr (assoc 2 b)))",
     "    (if (and (= 0 (logand 52 (cdr (assoc 70 b))))",
@@ -236,6 +248,26 @@ def is_layout_view(o: Obj) -> bool:
     return o.kind == "VIEWPORT" and any(c == "69" and v.strip() == "1" for c, v in o.tags)
 
 
+def _derived(kind: str, key: str, ka: dict, kb: dict) -> bool:
+    """A key whose change is AutoCAD's bookkeeping, not an edit. Each was measured on a real
+    sheet with an empty body or a bare CTAB switch (2026-12-04, 18-Ajit A4.1):
+
+    * MTEXT 42/43 are the computed width and height of the text as laid out. On a layout that
+      is not current they are stale until something touches the entity, and the first dump
+      does -- so one title-block MTEXT went 5.52 -> 0.95 with nothing in the body. Its
+      content (1, 3), box width (41) and height (40) are still compared.
+    * VIEWPORT 68/69 are status and ID, assigned when a layout becomes current and 0 while it
+      is not. A tab switch changes them on every viewport of both layouts. Only a change to or
+      from 0 is skipped, so turning a viewport off on the current layout is still an edit.
+    """
+    base = key.split("#", 1)[0]
+    if kind == "MTEXT":
+        return base in ("42", "43")
+    if kind == "VIEWPORT" and base in ("68", "69"):
+        return "0" in (ka.get("69", "").strip(), kb.get("69", "").strip())
+    return False
+
+
 def diff(pre: dict[str, Obj], post: dict[str, Obj]) -> list[dict]:
     """The ops that take `pre` to `post`, in the sidecar's shape (`cadkit.sidecar.Op`).
 
@@ -248,7 +280,8 @@ def diff(pre: dict[str, Obj], post: dict[str, Obj]) -> list[dict]:
     ops: list[dict] = []
     for h in sorted(set(pre) | set(post), key=lambda h: (len(h), h)):
         a, b = pre.get(h), post.get(h)
-        if a is not None and b is not None and is_layout_view(a) and is_layout_view(b):
+        #: Either side: a layout that was not current has its view at id 0, and becomes 1.
+        if a is not None and b is not None and (is_layout_view(a) or is_layout_view(b)):
             continue
         if a is None:
             ops.append(Op.create(h, _spec(b), layer=b.layer or "", type=b.kind))
@@ -256,7 +289,8 @@ def diff(pre: dict[str, Obj], post: dict[str, Obj]) -> list[dict]:
             ops.append(Op.delete(h, _spec(a), layer=a.layer or "", type=a.kind))
         else:
             ka, kb = a.keyed(), b.keyed()
-            changed = sorted(k for k in set(ka) | set(kb) if ka.get(k) != kb.get(k))
+            changed = sorted(k for k in set(ka) | set(kb) if ka.get(k) != kb.get(k)
+                             and not _derived(b.kind, k, ka, kb))
             if changed:
                 ops.append(Op.modify(
                     h, {f"dxf.{k}": _value(k, ka[k]) if k in ka else None for k in changed},

@@ -133,6 +133,41 @@ headless for multi-file, xref or batch work, and exports while the user works.**
     `(while (> (getvar "CMDACTIVE") 0) (command ""))` never ends. Test `(logand 3 ...)` and
     cap the loop. This hung every first SC1 run until the 90 s timeout.
 
+- **2026-12-04, step 4 done: `cad_render(backend="headless")`.**
+  - `cadkit/headless_render.py`: `(command "_.-EXPORT" "_P" "_C" "_N" ckr:pdf)` from LISP,
+    then `assert_page_size` and `cadkit.render.finish` (rasterize, crop, ink, the send-sized
+    copy) -- the same proof as the live side. `cadmcp.headless.render` stages a job drawing
+    first (the console writes a `.dwl` beside whatever it opens) and writes into the
+    workspace's `_renders`. `media=` is refused: `-EXPORT` uses the layout's page setup.
+  - Layouts come from the ACAD_LAYOUT dictionary (`layoutlist` is undefined in the console);
+    `model_window` works, through a viewport harvest written to the log as `VP code=value`
+    and the live side's `cadkit.viewport` (`render.map_model_window`). One console run when
+    the layout is named, two when it must be found first. ~1.5-3.5 s per run.
+  - Verified for real over stdio on the throwaway job (18-Ajit A4.1 + xrefs): ARCH D asserted
+    36x24, the xref'd plan in the picture, a paper-space circle added by a headless
+    `cad_modify` appears exactly where it was put (centre 18,12, r 4 = 600 px at 150 dpi),
+    `model_window` picked viewport 52CD, the job folder unchanged (no `plot.log`, no `.dwl`).
+  - **Found on the way, and fixed:**
+    - **`-EXPORT` appends to `plot.log` in the console's working directory.** It landed in
+      the repo; through the server it would land in the job folder. `headless.run` now starts
+      the console with `cwd=` the run's work dir.
+    - **`layout="Model"` hung the console to the timeout**: Model passes a CTAB check (it is
+      a tab), and model space's `-EXPORT` takes `_C` as an invalid keyword. Refused in
+      Python before any run, and the LISP guard also checks `TILEMODE`.
+    - **Step 3's dump missed every layout but the current one.** `entnext` walks model space
+      and the CURRENT paper space only, and `tblnext` does not list `*Paper_Space<n>` at all,
+      so a bare `(setvar "CTAB" ...)` planned as 108 ops (one sheet's paper space "deleted",
+      the other's "created"). The dump now adds `(ssget "_X" '((67 . 1)))` with each entity's
+      attributes/vertices to its SEQEND. Two derived values then showed through and are
+      skipped by `entdump._derived`: MTEXT 42/43 (laid-out extents, stale on an inactive
+      layout until touched -- changed even with an empty body) and VIEWPORT 68/69 when
+      either side is 0 (assigned on activation). A CTAB switch, either way, now plans as 0.
+    - Not a bug, but a trap for whoever tests next: layer 0 is OFF in that drawing (colour
+      -7), so a test circle on layer 0 is in the copy and correctly absent from the PDF.
+      Draw test geometry on `(getvar "CLAYER")` or check the layer first.
+  - Tests: `tests/test_headless_render.py` (14, a fake console whose drawing is JSON and whose
+    `-EXPORT` writes a real PDF of the layout's paper). Suite: 521 passing.
+
 ## What to build (suggested order)
 1. **`cadkit/headless.py`**: a runner. Port it from `seed/Run-Acc.ps1` to Python `subprocess`:
    - Run `accoreconsole.exe /i <dwg> /s <scr> /l en-US`.
@@ -184,6 +219,10 @@ headless for multi-file, xref or batch work, and exports while the user works.**
 - **Command-line length limit.** A long LISP line is silently truncated, and the process then hangs waiting for
   closing parens. That happened twice with a hatch-path rewrite. Split data across lines (max line ≈134 chars
   worked). The DWG was unchanged both times; check the file hash after any timeout.
+- **`-EXPORT` writes `plot.log` into the console's working directory**, and plots through
+  "AutoCAD PDF (General Documentation).pc3", not the layout's device, on the layout's media.
+- **`tblnext "BLOCK"` never returns `*Model_Space` / `*Paper_Space<n>`**, and `entnext` stops
+  at the current layout. To reach every layout's paper space use `(ssget "_X" '((67 . 1)))`.
 - **`-EXPORT` to PDF:**
   - First `(setvar "CTAB" "<layout name>")`, then send `-EXPORT`, `P`, `C`, `N`, `<path>` (see `seed/plot.scr`).
   - From model space the prompts differ.

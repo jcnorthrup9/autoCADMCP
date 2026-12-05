@@ -74,6 +74,30 @@ def test_a_real_viewport_moving_is_an_edit():
     assert len(entdump.diff(entdump.parse(dump(real)), entdump.parse(dump(zoomed)))) == 1
 
 
+def test_a_layout_becoming_current_is_not_an_edit():
+    """Measured: a bare CTAB switch renumbers every viewport and zooms the layout's own view."""
+    own_before = VIEW.replace("69=1", "68=0\n69=0")
+    own_after = VIEW_ZOOMED.replace("69=1", "68=1\n69=1")
+    real_before = "@E5|VIEWPORT\n0=VIEWPORT\n8=0\n68=0\n69=0\n10=5.0,5.0,0.0"
+    real_after = "@E5|VIEWPORT\n0=VIEWPORT\n8=0\n68=2\n69=2\n10=5.0,5.0,0.0"
+    assert entdump.diff(entdump.parse(dump(own_before, real_before)),
+                        entdump.parse(dump(own_after, real_after))) == []
+
+
+def test_turning_a_viewport_off_on_the_current_layout_is_still_an_edit():
+    on = "@E5|VIEWPORT\n0=VIEWPORT\n8=0\n68=2\n69=2\n10=5.0,5.0,0.0"
+    (op,) = entdump.diff(entdump.parse(dump(on)), entdump.parse(dump(on.replace("68=2", "68=0"))))
+    assert op["before"] == {"dxf.68": 2} and op["after"] == {"dxf.68": 0}
+
+
+def test_mtext_laid_out_extents_are_not_an_edit_but_its_content_is():
+    m = "@F6|MTEXT\n0=MTEXT\n8=0\n1=NOTE\n41=4.0\n42=5.521429\n43=0.2"
+    stale = m.replace("42=5.521429", "42=0.95")
+    assert entdump.diff(entdump.parse(dump(m)), entdump.parse(dump(stale))) == []
+    (op,) = entdump.diff(entdump.parse(dump(m)), entdump.parse(dump(stale.replace("1=NOTE", "1=NEW"))))
+    assert op["after"] == {"dxf.1": "NEW"}
+
+
 def test_a_dump_that_did_not_finish_is_refused():
     with pytest.raises(Refused, match="did not finish"):
         entdump.parse(LINE + "\n")
@@ -113,6 +137,14 @@ def test_the_dump_lisp_fits_the_console():
     text = "\n".join(l for l in entdump.DUMP_LISP if not l.lstrip().startswith(";"))
     text = re.sub(r'"(?:[^"\\]|\\.)*"', '""', text)
     assert text.count("(") == text.count(")")
+
+
+def test_every_layouts_paper_space_is_walked_not_only_the_current_one():
+    # entnext reaches only the current layout; a CTAB switch then read as 108 ops on a real
+    # sheet. tblnext does not list *Paper_Space<n>, so paper space comes from ssget X.
+    text = "\n".join(entdump.DUMP_LISP)
+    assert "(ssget \"_X\" '((67 . 1)))" in text
+    assert '"SEQEND"' in text
 
 
 def test_a_long_dump_path_is_built_in_short_lines(tmp_path):

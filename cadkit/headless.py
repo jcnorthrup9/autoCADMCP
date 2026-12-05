@@ -302,8 +302,10 @@ def run(dwg: str | os.PathLike, body: Sequence[str] | str, *,
              os.path.basename(dwg), timeout)
     flags: list[str] = []
     t0 = time.monotonic()
+    #: cwd is the work dir, never inherited: -EXPORT appends to a `plot.log` in the console's
+    #: working directory, and the server's may be the job folder, which is not ours to write.
     proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT,
+                            stderr=subprocess.STDOUT, cwd=work,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     try:
         raw, _ = proc.communicate(timeout=timeout)

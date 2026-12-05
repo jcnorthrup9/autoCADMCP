@@ -296,10 +296,17 @@ def resolve_model_window(doc: Any, model_window: tuple | list,
     paper window means nothing on the wrong sheet -- and `through`, naming the viewport, so a
     crop that came out wrong can be traced to the view it was taken through.
     """
-    from . import viewport as vp
     from .state import harvest_dxf
 
     rows = harvest_dxf(doc, scratch=scratch).get("VP", [])
+    return map_model_window(rows, model_window, layout)
+
+
+def map_model_window(rows: list, model_window: tuple | list,
+                     layout: str | None = None) -> dict:
+    """`resolve_model_window` from harvested viewport rows, whichever backend harvested them."""
+    from . import viewport as vp
+
     if not rows:
         raise Refused(
             "the viewport harvest came back empty, so there is nothing to map model "
@@ -344,6 +351,15 @@ def render(doc: Any, out_dir: str, layout: str | None = None,
         layout = mapped["layout"]
 
     out = plot_to_pdf(doc, out_dir, layout=layout, media=media, cfg=cfg, stem=stem)
+    return finish(out, out_dir, paper_window=paper_window, mapped=mapped, dpi=dpi,
+                  measure_ink=measure_ink, attach=attach, cfg=cfg, stem=stem)
+
+
+def finish(out: dict, out_dir: str, *, paper_window=None, mapped: dict | None = None,
+           dpi: int | None = None, measure_ink: bool = False, attach: bool = False,
+           cfg: Config | None = None, stem: str = "render") -> dict:
+    """Everything after a page-size-asserted PDF: rasterize, crop, ink, the send-sized copy."""
+    cfg = cfg or _DEFAULT
     use_dpi = int(dpi or (cfg.dpi_crop if paper_window else cfg.dpi_full))
     png = os.path.join(out_dir, unique_name(stem, "png"))
     rasterize(out["pdf"], png, dpi=use_dpi, crop=paper_window)

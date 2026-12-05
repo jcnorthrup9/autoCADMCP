@@ -266,7 +266,9 @@ async def cad_render(dwg: str | None = None, layout: str | None = None,
                      paper_window: list[float] | None = None, dpi: int | None = None,
                      media: str | None = None, measure_ink: bool = False,
                      attach: bool = True,
-                     model_window: list[float] | None = None) -> list[dict | Image]:
+                     model_window: list[float] | None = None,
+                     backend: str = "live", workspace: str | None = None,
+                     xref_hints: dict[str, str] | None = None) -> list[dict | Image]:
     """Plot a layout and HAND YOU THE PICTURE, having asserted the page size first. LOOK AT
     IT -- geometry narrows a shortlist, a picture decides.
 
@@ -291,10 +293,20 @@ async def cad_render(dwg: str | None = None, layout: str | None = None,
     edge; `attach.png` is that copy and `png` is the full-size original on disk. A render too
     large to send still returns its paths, with `attachable: false` and a reason -- crop a
     `paper_window` instead of re-rendering the whole sheet. `attach=false` skips the image.
+
+    `backend="headless"` renders a SCRATCH COPY in a separate accoreconsole, so the user's
+    AutoCAD is not touched and they can keep working. Use it to look at the copy a headless
+    `cad_modify` edited (`dwg=<the staged copy>` or `workspace=<its root>`), or at a job
+    drawing nobody has open (`dwg=<the job drawing>` stages a fresh copy, with its xrefs, and
+    says so). It exports with the layout's own page setup, so `media=` is refused; the page
+    size is still asserted. Model space is refused -- pass `model_window=` and the layout
+    whose viewport covers it is rendered. Each render is a few seconds of console time per
+    run; finding the layout first (no `layout=`, or a `model_window=`) is one extra run.
     """
     payload = await _run(srv.cad_render, dwg=dwg, layout=layout, paper_window=paper_window,
                          dpi=dpi, media=media, measure_ink=measure_ink, attach=attach,
-                         model_window=model_window)
+                         model_window=model_window, backend=backend, workspace=workspace,
+                         xref_hints=xref_hints)
     return [payload, *_image_blocks(payload)]
 
 

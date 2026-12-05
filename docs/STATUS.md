@@ -5,10 +5,11 @@ building this.
 
 **Newest (2026-12-04, branch `headless`): a second backend.** `cad_plan(backend="headless")`
 runs an AutoLISP script on a scratch copy through `accoreconsole.exe`, in its own process, so
-the user's AutoCAD is never touched. `cad_modify` and `cad_undo` follow the plan's backend. The
-record of how it was built, what was measured and what is left (headless render,
-`cad_compare`, the playbook) is [headless/HANDOFF.md](headless/HANDOFF.md); the invariant
-changes are under §8 of [INVARIANTS.md](INVARIANTS.md). Suite: 492 passing.
+the user's AutoCAD is never touched. `cad_modify` and `cad_undo` follow the plan's backend, and
+`cad_render(backend="headless")` exports a layout of a scratch copy to PDF and proves its page
+size exactly as the live render does. The record of how it was built, what was measured and
+what is left (`cad_compare`, the playbook) is [headless/HANDOFF.md](headless/HANDOFF.md); the
+invariant changes are under §8 of [INVARIANTS.md](INVARIANTS.md). Suite: 521 passing.
 
 ## Where things stand
 

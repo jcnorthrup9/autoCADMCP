@@ -552,19 +552,32 @@ def _find_sidecar(sidecar_dir: str, op_id: str | None) -> str:
 def cad_render(session: Session, dwg: str | None = None, layout: str | None = None,
                paper_window: list | None = None, dpi: int | None = None,
                media: str | None = None, measure_ink: bool = False,
-               attach: bool = True, model_window: list | None = None) -> dict:
+               attach: bool = True, model_window: list | None = None,
+               backend: str = "live", workspace: str | None = None,
+               xref_hints: dict | None = None) -> dict:
     """Plot a layout to PNG and prove the page size. Invariant 3.
 
     `attach` only prepares the send-sized copy and says whether it may be sent; the adapter in
     `cadmcp.__main__` is what turns it into an image block, because only the adapter knows
     about the wire.
     """
-    doc = session.doc(dwg)
-    out = rnd.render(doc, session.paths.scratch, layout=layout,
-                     paper_window=paper_window, dpi=dpi, media=media,
-                     measure_ink=measure_ink, cfg=session.cfg, attach=attach,
-                     model_window=model_window)
-    out["flags"] = []
+    if _backend(backend) == hl.BACKEND:
+        if media:
+            raise Refused("media= is a live-backend argument: the headless export plots with "
+                          "the layout's own page setup, and the page size is asserted after.")
+        out = hl.render(session, dwg, workspace, xref_hints, layout=layout,
+                        paper_window=paper_window, model_window=model_window, dpi=dpi,
+                        measure_ink=measure_ink, attach=attach)
+    else:
+        if workspace or xref_hints:
+            raise Refused("workspace= and xref_hints= are for backend='headless'; the live "
+                          "backend plots the drawing open in AutoCAD.")
+        doc = session.doc(dwg)
+        out = rnd.render(doc, session.paths.scratch, layout=layout,
+                         paper_window=paper_window, dpi=dpi, media=media,
+                         measure_ink=measure_ink, cfg=session.cfg, attach=attach,
+                         model_window=model_window)
+    out["flags"] = list(out.get("flags") or [])
     if model_window is not None:
         #: Say which viewport and which sheet, unasked. A model crop that came out wrong is
         #: almost always the right inches of the wrong view, and this is the only record of

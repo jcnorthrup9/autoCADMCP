@@ -87,10 +87,11 @@ def _lister(session, ws: Workspace):
 
 
 def resolve_target(session, dwg: str | None, workspace: str | None,
-                   hints: dict | None = None):
+                   hints: dict | None = None, read_only: bool = False):
     """The workspace, and the staged drawing in it to run on.
 
-    * `dwg` inside a workspace: that staged copy, which must be a target.
+    * `dwg` inside a workspace: that staged copy, which must be a target -- unless the run is
+      `read_only` (a render), which may look at any staged copy.
     * `dwg` a job drawing: its copy in `workspace`, staged there if it is not yet; with no
       `workspace`, a new one is created. Staging copies every xref it needs too.
     * only `workspace`: its one target.
@@ -138,6 +139,8 @@ def resolve_target(session, dwg: str | None, workspace: str | None,
                       "or workspace=.",
                       fix="Pass dwg=<the job drawing>; a scratch workspace is made for it.")
 
+    if read_only:
+        return ws, entry, ws.path(entry), notes
     if entry.role == "alias":
         raise Refused(f"{entry.staged} is an alias copy of {entry.alias_of}, refreshed before "
                       "every run; an edit to it would be overwritten. Target the canonical copy.",
@@ -335,6 +338,29 @@ def modify(session, record: dict, code: str, plan_hash: str | None, dwg: str | N
             "counts": counts(ops), **_shown(ops), "verify": verify, "log": r.log_text,
             "workspace": info, "promote": promote,
             "undo": f"cad_undo(op_id={op_id!r})", "flags": flags}
+
+
+# ------------------------------------------------------------------ render
+def render(session, dwg: str | None, workspace: str | None, hints: dict | None = None,
+           **kw) -> dict:
+    """`cad_render` on a staged copy. Read-only: the console run never saves.
+
+    A job drawing is staged first (with its xrefs) rather than opened where it is: the
+    console writes a `.dwl` lock beside whatever it opens, and the job folder is not ours to
+    write in. The renders go in the workspace's `_renders`, beside the copy they show.
+    """
+    from cadkit import headless_render
+
+    ws, entry, staged, notes = resolve_target(session, dwg, workspace, hints, read_only=True)
+    ws.refresh_aliases()
+    out = headless_render.render(staged, os.path.join(ws.root, "_renders"),
+                                 work_dir=os.path.join(ws.root, "_runs"), cfg=session.cfg,
+                                 **kw)
+    info = _ws_info(ws, entry)
+    out["backend"] = BACKEND
+    out["workspace"] = {**info, "role": entry.role}
+    out["flags"] = notes + out.get("flags", []) + info.get("flags", [])
+    return out
 
 
 # ------------------------------------------------------------------ undo
