@@ -90,7 +90,7 @@ server to enforce them; see `OneDrive\...\02 - Materials\PJC STANDARDS LIBRARY\0
 - **Not done:** default new text to `Arial Baltic` at the viewport's height (`[heights]` in the
   TOML is ready for it).
 - Revision deltas: turn `cad_compare` regions into clouds plus a `Delta` block, and add the delta row across the set.
-  - **Started 2026-12-05:** the calibration and design are in `docs/headless/REVISIONS.md`. Its last section is the spec for `pjc-rev.lsp`, which is the next task.
+  - **Started 2026-12-05:** the calibration and design are in `docs/headless/REVISIONS.md`. `pjc-rev.lsp` is written and tested headless (`lisp/pjc-rev.lsp`, copied to `lisp_dir`); the next task is `cadkit/revision.py`. See "Status" and "Open" there.
 
 ## Why
 On 2026-12-03/04, all the Awad TP-comment revisions on A3.1 were done **headlessly** with AutoCAD 2025's

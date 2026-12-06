@@ -64,13 +64,99 @@ grouping), `ajit_render.py` (stage, freeze and render). Rebuild them from this d
 - **Locate the table; don't hard-code it.** Search for the "Revision/Issue" / "No." text in the
   `Title Block` block, or for the existing title-block deltas.
 
-## Next session: write `pjc-rev.lsp` (spec)
-Start here. Steps:
-1. Write `pjc-rev.lsp`.
-2. Test it headless on scratch copies through `cadkit.headless.run(..., save=True, scratch_root=...)`.
-3. Confirm each test with a `cadkit.headless_render.render` and a `cadkit.compare.compare` overlay.
+## Status: `pjc-rev.lsp` written and tested headless (2026-12-05)
+**Next session starts at "Open" below.** The spec further down is the original; where it and
+this section differ, this section wins.
 
-The `cad_plan` hook comes after an MCP restart.
+**Where it lives.** Two identical copies:
+- `lisp/pjc-rev.lsp` in this repo, which is the version-controlled source;
+- `cfg.lisp_dir` (`~/Documents/AutoCAD/Lisp`), where APPLOAD and `cad_plan(lisp=[...])` read it.
+
+After editing the repo copy, copy it to `lisp_dir`. `cad_modify` refuses a plan whose library hash
+has changed since planning.
+
+**Calling it.**
+- Headless: `(pjcrev:run n desc date layout mode boxes)`.
+  - `mode` is `"clouds"` or `"whole"`.
+  - `boxes` is a list of `(x0 y0 x1 y1)` in sheet inches from the sheet's lower-left corner.
+  - It returns T if it drew, nil if it refused.
+  - Every record goes through `cklog` as `PJCREV|<kind>|...`, and a refusal is
+    `PJCREV|REFUSED|<reason>`.
+- GUI: `PJCREV`. It asks for:
+  - the number (defaults to the next one);
+  - the description;
+  - the date (defaults to today);
+  - Clouds or Whole; in Clouds mode you then pick the box corners.
+
+**How it finds the table.**
+- It finds the `Revision/Issue`, `No.` and `Date` header texts in the layout's title block (a block
+  or an xref).
+- The title block's own grid lines then give the row pitch, the number of rows and the three cells.
+- The drawing area is the title block's inner border, left of the title-block column.
+- It checks everything before drawing anything, so a refusal leaves the drawing untouched.
+
+**Decisions (John, 2026-12-05).**
+- **Layers.**
+  - Each cloud and the delta beside it go on `REV CLOUD n`, so they turn off together.
+  - `REV n` holds only the title-block row: its delta, description and date.
+  - Before drawing, it turns on every existing `REV 1`…`REV n` (on, thawed, set to plot), because
+    the rows are permanent.
+  - It turns off `REV CLOUD 1`…`REV CLOUD n-1`.
+  - The current layer is never touched.
+- **The `Delta` block is never edited.** Awad's block draws its lines on `REV 1`, which was off, so
+  every delta there showed only its number. Turning the `REV` layers on fixes that. A warning
+  remains for the case where a `REV` layer is the current layer.
+- **When the `Delta` block is missing, it is built in the drawing.** The sheet template has no
+  `Delta` block, so the spec's "copy it from the template" fallback can't work. The block is built
+  with Ajit's geometry, but with its entities on layer `0`.
+- **The whole-sheet cloud sits 0.3" inside the measured border**, which is 0.55,0.52 to 32.2,23.48
+  on the current title block. It can be adjusted later: `pjcrev:*whole-inset*`.
+- **Row text is 1/8" Arial Baltic** (older sheets used 3/32"). When text is too long for its cell,
+  `textbox` measures it and the width factor squeezes it to fit. That happens to the date in the
+  older layout's narrow Date cell (width 0.67).
+- **A whole-sheet cloud gets no delta of its own.** The title-block row identifies it, as on Ajit.
+
+**Findings.**
+- **The older title block (Crist) has 2 rows, not 7.** Its rows run down from y 7.75 at a pitch of
+  0.375. Crist and Cortez already use both rows, so a revision 3 there is refused as "table full".
+- **Console:** `entdel` (and so `entmake`) only works in the current layout. `pjcrev:draw` sets
+  CTAB to the layout and restores it afterwards.
+- **REVCLOUD's bulge is 0.520567.** It draws counter-clockwise with positive bulges, or clockwise
+  with negative ones; either way the arcs bulge outward.
+
+**Tests** (scratch copies only, using the scripts in "Rebuild" below):
+
+| Sheet | Run | Result |
+|---|---|---|
+| Awad A3.1 (xref title block) | n=3 clouds, 6 boxes | 6 clouds with deltas, row 3. The compare shows additions only. A second run refuses and the file is unchanged. |
+| Ajit A5.1 | n=3 whole | The whole-sheet cloud and row 3. `REV CLOUD 1` and `2` turned off. n=1 and n=2 refused. |
+| Crist A4.1 (older layout) | n=2 clouds, with the row-2 delta erased first | Row 2, a cloud clipped at the border with its delta moved to a free corner. n=3 refused as full. |
+| Sheet template | n=1 clouds | The `Delta` block was built; cloud and row 1 correct. |
+| Bad input | wrong date, unknown layout, Model, bad mode, malformed boxes | Each one refused. |
+
+Those renders used `fonts="review"`, because the Awad xrefs use `archt.shx`, `archs.shx` and
+`arch-ss.shx`, which aren't installed. The headless render refuses a PDF with substituted fonts by
+default.
+
+**Open.**
+1. **`cadkit/revision.py`.** It turns compare regions into cloud boxes: compute the spread, pick
+   the mode, group the boxes within 1.0", pad them by 1/8", and emit the `pjcrev:run` call. The
+   scratch `boxes.py` grouped regions by the gap between boxes, not by cell spread. It still
+   reproduced Awad's 6 clouds.
+2. **Test `PJCREV` in the GUI.** Only the console has run it so far.
+3. **Moving old plan deltas (opt-in).** On sheets drawn before this, the plan deltas sit on `REV n`
+   and reappear when that layer is turned on (Awad's revision 1 delta, at about 20.2,4.4). An
+   opt-in step would move scale-1 deltas outside the table to `REV CLOUD k`. It edits entities the
+   script didn't draw, so it should run only when asked.
+4. Hook it into `cad_plan(lisp=["pjc-rev.lsp"])` and the batch script over a set of sheets.
+
+**Rebuild of the test scripts (scratch, not kept).**
+- `t.py` stages a case folder, inlines the library, runs the call and saves.
+- `boxes.py` compares two PDFs, groups the regions and prints a LISP `bx` list.
+- `probe.py` and `probe2.py` dump paper space, title-block texts, grid lines and `Delta`
+  definitions.
+
+## Original spec for `pjc-rev.lsp` (2026-12-05)
 
 **Inputs.** The Python side computes these:
 - revision number `n`
