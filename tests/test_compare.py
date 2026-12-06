@@ -385,3 +385,42 @@ def test_nothing_comparable_is_refused(job):
     put(__import__("pathlib").Path(job["c"]), {"layouts": [LAYOUTS[0]], "marks": GRID})
     out = srv.cad_compare(job["sess"], workspace=job["ws"].root, sheets=[job["c"]])
     assert not out["ok"] and "nothing was compared" in out["refused"]
+
+
+# ---- the viewer's built-in pdf.js ------------------------------------------------------------
+
+def _literal(html, start, end):
+    """The JS literal between `start` and `end`, decoded: our escapes are all valid JSON."""
+    i = html.index(start) + len(start)
+    return json.loads(html[i:html.index(end, i)])
+
+
+def test_the_viewer_carries_pdfjs_so_picking_pdfs_works_offline(tmp_path):
+    a = sheet(tmp_path / "a.pdf")
+    b = sheet(tmp_path / "b.pdf", circles=[(18, 12, 2)])
+    html = open(run(tmp_path, a, b)["html"], encoding="utf-8").read()
+    src = _literal(html, "const PDFJS_SRC = ", ";\nlet pdfjs")
+    assert src == compare.pdfjs_source()            # byte-for-byte, after the escaping
+    assert html.count("</script>") == 1 and "<!--" not in html
+    data = _literal(html, "let D = ", ";\nconst $")
+    assert data["verdict"] == "1 CHANGED REGION(S)" and data["names"] == ["a.pdf", "b.pdf"]
+
+
+def test_the_standalone_viewer_opens_at_the_picker_with_pdfjs(tmp_path):
+    html = open(compare.standalone(str(tmp_path / "Sheet compare.html")), encoding="utf-8").read()
+    assert "let D = null;" in html
+    assert _literal(html, "const PDFJS_SRC = ", ";\nlet pdfjs")["version"] == compare.PDFJS_VERSION
+
+
+def test_the_vendored_pdfjs_matches_its_recorded_checksums():
+    """A CRLF checkout or a hand edit would change the bytes the README vouches for."""
+    import hashlib
+    import re
+    from importlib.resources import files
+
+    d = files("cadkit").joinpath(compare.PDFJS_DIR)
+    readme = d.joinpath("README.md").read_text(encoding="utf-8")
+    assert f"**{compare.PDFJS_VERSION}**" in readme
+    for name in ("pdf.min.mjs", "pdf.worker.min.mjs"):
+        want = re.search(rf"`{re.escape(name)}` \| [^|]+\| ([0-9a-f]{{64}})", readme).group(1)
+        assert hashlib.sha256(d.joinpath(name).read_bytes()).hexdigest() == want, name

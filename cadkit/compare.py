@@ -48,6 +48,9 @@ BOX = (240, 140, 0)
 #: Package data, read through importlib.resources: a path built from __file__ is invariant
 #: 7's bug (tests/test_paths.py).
 TEMPLATE = "compare_template.html"
+#: pdf.js, vendored and inlined into every viewer so its in-browser compare works offline.
+PDFJS_DIR = "vendor/pdfjs"
+PDFJS_VERSION = "4.10.38"
 
 
 # ------------------------------------------------------------------ rasters
@@ -217,21 +220,62 @@ def _png_b64(img) -> str:
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def viewer(path: str, title: str, dpi: int, a, b, overlay, boxes: list[tuple]) -> str:
-    """The self-contained HTML viewer: overlay / swipe / blink / side by side."""
+def _js(value) -> str:
+    """`value` as a JavaScript literal that is safe inside an inline <script>.
+
+    JSON with every non-ASCII character escaped, plus "</" and "<!--" escaped, so neither a
+    title nor pdf.js's own source can close the script or switch the HTML parser's state.
+    """
+    #: "<!--" becomes backslash-u003C "!--": the same string to JavaScript, inert to HTML.
+    return json.dumps(value).replace("</", r"<\/").replace("<!--", chr(92) + "u003C!--")
+
+
+def pdfjs_source() -> dict:
+    """The vendored pdf.js (cadkit/vendor/pdfjs) as {version, lib, worker} source text."""
+    from importlib.resources import files
+
+    d = files("cadkit").joinpath(PDFJS_DIR)
+    return {"version": PDFJS_VERSION,
+            "lib": d.joinpath("pdf.min.mjs").read_text(encoding="utf-8"),
+            "worker": d.joinpath("pdf.worker.min.mjs").read_text(encoding="utf-8")}
+
+
+def _page(data) -> str:
+    """The template with `data` (None: start at the PDF picker) and pdf.js filled in."""
+    from importlib.resources import files
+
+    html = files("cadkit").joinpath(TEMPLATE).read_text(encoding="utf-8")
+    for mark, value in (("/*DATA*/null", data), ("/*PDFJS*/null", pdfjs_source())):
+        if html.count(mark) != 1:
+            raise RuntimeError(f"{TEMPLATE} must hold {mark} exactly once")
+        html = html.replace(mark, _js(value), 1)
+    return html
+
+
+def viewer(path: str, title: str, dpi: int, a, b, overlay, boxes: list[tuple], *,
+           verdict: str = "", flags=(), names=None) -> str:
+    """The self-contained HTML viewer: overlay / swipe / blink / side by side.
+
+    The page can also open two other PDFs itself (Open PDFs...) and run the same compare in
+    the browser with the pdf.js inlined here; the template holds that port of `regions` and
+    its thresholds. No network is needed for either.
+    """
     from PIL import Image
 
     data = {"title": title, "dpi": dpi, "w": int(a.shape[1]), "h": int(a.shape[0]),
             "regions": [[int(v) for v in bx] for bx in boxes],
+            "verdict": verdict, "flags": list(flags), "names": list(names) if names else None,
             "before": _png_b64(Image.fromarray(a, "L")),
             "after": _png_b64(Image.fromarray(b, "L")), "overlay": _png_b64(overlay)}
-    from importlib.resources import files
-
-    html = files("cadkit").joinpath(TEMPLATE).read_text(encoding="utf-8")
-    #: "</" escaped so a title cannot close the <script> the data sits in.
-    blob = json.dumps(data).replace("</", "<\\/")
     with open(path, "w", encoding="utf-8") as fh:
-        fh.write(html.replace("/*DATA*/null", blob, 1))
+        fh.write(_page(data))
+    return path
+
+
+def standalone(path: str) -> str:
+    """The viewer with no sheets in it: it opens at the PDF picker. One file, works offline."""
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(_page(None))
     return path
 
 
@@ -325,7 +369,9 @@ def compare(before: str, after: str, out_dir: str, *, paper_window=None, dpi: in
         ann.close()
     if html:
         out["html"] = viewer(os.path.join(out_dir, unique_name(f"{stem}_compare", "html")),
-                             title or os.path.basename(after), dpi, a, b, full, boxes)
+                             title or os.path.basename(after), dpi, a, b, full, boxes,
+                             verdict=out["verdict"], flags=flags,
+                             names=(os.path.basename(before), os.path.basename(after)))
     if attach:
         #: A whole sheet at 200 dpi goes to the model at ~1400 px: a one-pixel red line would
         #: average away to a faint tint. So the changes are thickened by the downscale factor
@@ -345,3 +391,12 @@ def compare(before: str, after: str, out_dir: str, *, paper_window=None, dpi: in
     full.close()
     out["flags"] = flags
     return out
+
+
+if __name__ == "__main__":
+    import sys
+
+    #: python -m cadkit.compare [OUT.html]: write the empty viewer, to double-click and pick PDFs.
+    #: stderr, not print: stdout is the MCP transport, and no module here writes to it.
+    out = standalone(sys.argv[1] if len(sys.argv) > 1 else "Sheet compare.html")
+    sys.stderr.write(out + os.linesep)
