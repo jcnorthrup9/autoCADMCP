@@ -424,3 +424,13 @@ def test_the_vendored_pdfjs_matches_its_recorded_checksums():
     for name in ("pdf.min.mjs", "pdf.worker.min.mjs"):
         want = re.search(rf"`{re.escape(name)}` \| [^|]+\| ([0-9a-f]{{64}})", readme).group(1)
         assert hashlib.sha256(d.joinpath(name).read_bytes()).hexdigest() == want, name
+
+
+def test_the_viewer_never_starts_a_web_worker():
+    """Opened from disk (file://), Chrome never starts a worker and pdf.js waits forever: the
+    Compare button did nothing. pdf.js runs on the page through globalThis.pdfjsWorker."""
+    from importlib.resources import files
+
+    html = files("cadkit").joinpath(compare.TEMPLATE).read_text(encoding="utf-8")
+    assert "new Worker(" not in html and "workerPort" not in html
+    assert "globalThis.pdfjsWorker" in html

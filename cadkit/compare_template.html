@@ -261,18 +261,19 @@ let pdfjs = null;
 const blobUrl = src => URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
 async function loadPdfjs() {
   if (pdfjs) return pdfjs;
-  let lib, worker;
-  if (PDFJS_SRC) {
-    lib = await import(blobUrl(PDFJS_SRC.lib));
-    worker = blobUrl(PDFJS_SRC.worker);
-  } else {
-    // The bare template, opened straight from the repo: fetch pdf.js once from the CDN.
-    try { lib = await import(PDFJS + "/pdf.min.mjs"); }
-    catch (e) { throw new Error("This copy has no built-in PDF reader and could not fetch one from jsDelivr. Use a viewer written by cadkit (python -m cadkit.compare), or connect to the internet."); }
-    // A worker from a CDN cannot start from a file:// page directly; a one-line module that imports it can.
-    worker = blobUrl(`import "${PDFJS}/pdf.worker.min.mjs";`);
+  // pdf.js's parser runs on this page, not in a Web Worker: from a file:// page Chrome never
+  // starts the worker and getDocument() waits forever. With globalThis.pdfjsWorker set,
+  // pdf.js uses it in place of a worker. The page is busy while a sheet parses; that is all.
+  const urls = PDFJS_SRC ? [blobUrl(PDFJS_SRC.lib), blobUrl(PDFJS_SRC.worker)]
+                         : [PDFJS + "/pdf.min.mjs", PDFJS + "/pdf.worker.min.mjs"];
+  let lib;
+  try {
+    lib = await import(urls[0]);
+    globalThis.pdfjsWorker = await import(urls[1]);
+  } catch (e) {
+    throw new Error(PDFJS_SRC ? "The built-in PDF reader would not load: " + (e.message || e)
+      : "This copy has no built-in PDF reader and could not fetch one from jsDelivr. Use a viewer written by cadkit (python -m cadkit.compare), or connect to the internet.");
   }
-  lib.GlobalWorkerOptions.workerPort = new Worker(worker, { type: "module" });
   return pdfjs = lib;
 }
 const tick = () => new Promise(r => setTimeout(r, 0));
