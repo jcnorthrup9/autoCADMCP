@@ -1,6 +1,6 @@
 {
  "source": "playbook.md",
- "sha256": "487fafbd5e36cd2e6d0dec796c89aff2b26dd04d3c2e6ebaef5313e6c38a3231",
+ "sha256": "11bc13508ec0efe213671193963ca290b8f38611f1167345a37ce2c02188139d",
  "sections": [
   {
    "id": "1",
@@ -337,6 +337,27 @@
    "title": "\"Mirrored lot\" is a per-layer claim, never a whole-drawing one",
    "scope": "job",
    "chars": 1201
+  },
+  {
+   "id": "47",
+   "slug": "headless-or-live-pick-the-backend",
+   "title": "Headless or live: pick the backend before the first write",
+   "scope": "universal",
+   "chars": 2733
+  },
+  {
+   "id": "48",
+   "slug": "headless-pitfalls-every-one-hit-for",
+   "title": "Headless pitfalls (every one hit for real)",
+   "scope": "universal",
+   "chars": 4345
+  },
+  {
+   "id": "49",
+   "slug": "the-headless-review-loop-edit-render",
+   "title": "The headless review loop: edit, render, compare, then hand over",
+   "scope": "universal",
+   "chars": 2437
   }
  ]
 }

@@ -3,18 +3,30 @@
 Written 2026-12-04 at the end of the Awad Residence session (job 20-3383). The next session starts
 cold, in `D:\20_Experiments\autoCADMCP`. **Read `docs/STATUS.md` first, then this.**
 
-## Start here (2026-12-05)
-Steps 1-5 are done and committed on branch `headless` (last: `ccac84b`, `cad_compare`). **Only
-step 6 is left: the playbook.** `cadmcp/skills/playbook.md` is this server's skill -- what
-`cad_get_skill` serves, and what the writers refuse to run without -- and it says nothing about
-the headless backend or `cad_compare` yet. What to add:
-- When to use which backend (the rule under "Why" below).
-- The pitfalls under "Headless pitfalls", plus those found in steps 3-5 (the progress entries).
-- The review loop: `cad_plan`/`cad_modify` headless -> `cad_render` -> `cad_compare(workspace=,
-  sheets=[every other sheet that xrefs the edited file])`, and promotion as the user's act.
-Keep it in the playbook, not in a separate SKILL.md: two copies drift (playbook 37). Re-freeze
-`cadmcp/skills/index.json` with `skill.write_index` afterwards (`tests/test_skill.py` checks
-it). The MCP server must be restarted to load steps 4-5.
+## Start here (2026-12-05, later)
+**Steps 1-6 are done** on branch `headless`. Step 6 added playbook §47 (which backend, workspaces,
+promotion, `lisp=`), §48 (headless pitfalls, every one from this file and the progress notes) and
+§49 (the review loop: plan, modify, render, compare with side-effect sheets, hand over). The index
+is re-frozen and the suite passes. `topic="headless"` finds all three sections.
+**The MCP server must be restarted** to load steps 4-6. Do that before any real use.
+
+Not done yet, and worth doing before the server goes to John's PJC partner (see "Before sharing"
+below):
+- `docs/STATUS.md` doesn't describe the headless backend yet.
+- `cad_compare` doesn't find the "other sheets that xref the edited file" itself.
+- The Awad job's `.mcp.json` doesn't set `CADKIT_STATE` into `JohnExport` (John's edit or OK).
+
+## Before sharing (John, 2026-12-05)
+The first person John wants to share this with, soonish, is his partner at PJC. He wants it
+smooth and proven before then. He built it for himself, not for the company. For a second user,
+the friction is setup, not features:
+- **Install:** the Python 3.12 deps, the `.mcp.json` per job, and the `accoreconsole` path.
+  One documented path, one check command.
+- **John-specific defaults:** the `lisp_dir` under his Documents, OneDrive job paths and
+  `JohnExport` conventions. These should be config, not assumptions.
+- **First run:** a short README for him: what it does, what it never does (save the job, promote),
+  and one worked example.
+- **Bug proof:** a few real revisions done end to end through the server, not through scripts.
 
 **After step 6: PJC office standards.** The office now has written drawing standards. John wants the
 server to enforce them; see `OneDrive\...\02 - Materials\PJC STANDARDS LIBRARY\00 - Library Admin\HANDOFF -

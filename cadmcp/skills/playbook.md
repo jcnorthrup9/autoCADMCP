@@ -1064,3 +1064,138 @@ The relevant fact for anyone writing new scripts in the meantime: **47 of the 10
 this folder have an undo.** That ratio is the single best argument for the server. Until it
 exists, write the sidecar by hand - `s31_l2_place.py` is the current reference implementation
 (dry / --go / undo, before+after per handle).
+
+## 47. Headless or live: pick the backend before the first write
+Two backends sit behind `cad_plan`, `cad_modify`, `cad_undo` and `cad_render`:
+- `backend="live"`: COM, in the AutoCAD the user has open. This is the default.
+- `backend="headless"`: `accoreconsole.exe`, a separate process working on **scratch copies**.
+
+**Rule: use live for quick queries and small edits to the drawing that is open. Use headless for
+multi-file work, xref edits, batches and exports, and for anything that should run while the user
+keeps working.**
+
+| | live | headless |
+|---|---|---|
+| touches the user's open AutoCAD | yes; it contends with them | no |
+| one step | immediate | open, run, save, quit: about 2-4 s a run |
+| API | COM / ActiveX | AutoLISP `entget`/`entmod`/`entmake`/`command` only (§48) |
+| xrefs, several sheets, batch export | awkward | natural |
+| what it saves | nothing, ever | only its own scratch copies |
+
+`cad_query` and `cad_check` are live only. They read the session, not a scratch copy. So a
+headless edit is checked by rendering it (§49), not by `cad_check`.
+
+**Where a headless edit lands.** `cad_plan(backend="headless", dwg=<job drawing>)` stages a
+**workspace**, a scratch tree inside the job's `_claude` (or `CADKIT_STATE`) folder:
+- one canonical copy of each file, at its job-relative path;
+- **alias** copies wherever a host's saved xref path points instead. A `.\20-X- Plan.dwg` path whose
+  file really lives in `xref\` is the usual case. Aliases are refreshed from the canonical copy and
+  are never promoted.
+
+Pass `workspace=` on every later call. Without it, each `cad_plan(dwg=)` makes a **new** workspace
+and flags any older one that already holds that drawing; that flag usually means the call forgot
+`workspace=`. If the xref lookup finds more than one candidate, it refuses; answer with
+`xref_hints={"name.dwg": "<path>"}`.
+
+**Promotion is the user's act.** `cad_modify` returns `promote`, a list of edited copies and the job
+files they came from. Nothing copies them back. Show the user the list and the overlay (§49), and
+let them copy the files. `conflict: true` means the job file changed after staging, and copying
+would overwrite that change. A job root may also be read-only by the user's rule; on Awad, only
+`JohnExport\` may be written. Set `CADKIT_STATE` into the writable folder before staging there.
+
+**LISP libraries:** `cad_plan(..., lisp=["SC1"])` inlines a file **by name** from `lisp_dir`. That
+folder is the trust boundary: paths are refused. Each file's sha256 goes into the plan, and
+`cad_modify` refuses if the file changed since. A library command that prompts or uses ActiveX will
+not run headless; give it a plain function such as `(sc1:axis-scale ss base dir factor copy)`.
+
+## 48. Headless pitfalls (every one hit for real)
+**The script**
+- **A wrong answer to a prompt hangs the console forever.** The timeout is mandatory, and on a
+  timeout the runner kills that PID only, never by image name. After any timeout, check the DWG's
+  hash.
+- **A LISP line over ~134 characters is truncated without a word**, and the console then waits
+  forever for the closing parens. `build_script` refuses such lines rather than sending them. Split
+  data over lines; for a long path, `headless.set_string` builds it into a variable over several
+  lines. A OneDrive job path alone can pass 134.
+- **A character outside the ANSI code page is refused** (an arrow, for one), not turned into
+  mojibake in the drawing. Use `(chr n)`, an MText `\U+` escape, or an ASCII spelling.
+- **The body may not save or QUIT.** The runner appends `(setvar "FILEDIA" 1)`, the save (only
+  inside the workspace, and never past a `.dwl` lock) and `QUIT`/`Y`. The console **starts with
+  FILEDIA=0**, and a script that left it there broke the user's GUI dialogs.
+- **SECURELOAD blocks `(load "x.lsp")`** from untrusted folders. Inline the code (`lisp=`). Do not
+  change SECURELOAD.
+- **`CMDACTIVE` has bit 4 set whenever a script runs**, which in the console is always. So
+  `(while (> (getvar "CMDACTIVE") 0) (command ""))` never ends. Test `(logand 3 (getvar
+  "CMDACTIVE"))` and cap the loop. This hung every first SC1 run until the timeout.
+- **The log helper is `cklog`.** A function named `log` shadows AutoLISP's logarithm.
+
+**The API**
+- **No ActiveX.** `vlax-get-acad-object` returns, but `vlax-ename->vla-object` returns nil.
+  `layoutlist` is undefined; read layouts from the ACAD_LAYOUT dictionary.
+- **`entnext` walks model space and the CURRENT paper space only.** `tblnext "BLOCK"` never
+  returns `*Model_Space` or `*Paper_Space<n>`. For every layout's paper space use `(ssget "_X"
+  '((67 . 1)))`. Before this was fixed, a bare CTAB switch planned as 108 ops.
+- **A DIMSTYLE record's handle is group code 105, not 5.**
+- **`write-line` slows as its file grows**: 10k calls took 0.3 s on a new file and 9 s at 1 MB.
+  Write one line per object, and start a new file every few hundred objects.
+
+**Exports**
+- **`-EXPORT` writes `plot.log` into the console's working directory.** The runner sets `cwd=` to
+  its work folder; without that the log lands in the job.
+- **PDF export:** first `(setvar "CTAB" "<layout>")`, then `-EXPORT` `_P` `_C` `_N` `<path>`. It plots
+  through "AutoCAD PDF (General Documentation).pc3" on the layout's own media. That's why `media=`
+  is refused headless, and why the page size is asserted afterwards.
+  - "All layouts" skips the "Detailed?" prompt, so a scripted `N` became a file named `N.pdf`.
+  - **`layout="Model"` hung the console**; it's refused before any run.
+- **DXFOUT:** `(command "_.DXFOUT" path "_V" "2018" "16")`. A wrong sequence hung the console.
+- **Don't diff two DXFOUTs.** Two exports of an untouched drawing differ in ~30 objects, because
+  every table rebuilds its cache under new handles. The edit diff is an `entget` dump taken in the
+  same run, before and after the body. An empty body diffs to 0 ops. MTEXT 42/43 and a
+  layout's own VIEWPORT (id 1) move with no edit, so the dump skips them.
+- **QSAVE leaves a `.bak` beside the copy.** That's noise, not an edit.
+
+**Geometry**
+- **Associative hatches:** moving boundary lines one at a time made a hatch follow once, then revert
+  and lose associativity. Edit the hatch's own boundary vertices, and expect it to become
+  non-associative.
+- **Hatch islands added with `entmod` did not render** until `(command "_.-HATCHEDIT" ent "_S"
+  "_N")`. `-HATCHEDIT ent "_P" pattern scale angle` re-evaluates a hatch after a vertex edit. For
+  holes in a solid hatch, do the polygon difference in Python (shapely) and rewrite the paths.
+- **Rotated xrefs:** the Awad plan is inserted rotated 45°. Work in a frame rotated back, where the
+  walls are axis-aligned, and transform the result back to the insert.
+- **The same geometry can exist two or three times** in an xref and its siblings. Prove which copy
+  the sheet shows by its insertion point and rotation before editing it (§5, §16).
+- **A test object on layer 0 may be invisible**: in 18-Ajit, layer 0 is OFF. Draw test geometry on
+  `(getvar "CLAYER")`, or check the layer first.
+
+## 49. The headless review loop: edit, render, compare, then hand over
+1. `cad_plan(backend="headless", dwg=<job drawing>, code=..., intent=...)`. Read the ops; the
+   digest is repeatable, so re-planning the same code gives the same ops.
+2. `cad_modify(plan_id, code)`. It snapshots the copy, runs with the save, and diffs again. If the
+   diff no longer matches the plan, it restores the snapshot and refuses. `cad_undo(op_id)` restores
+   the snapshot byte for byte, and can itself be undone.
+3. `cad_render(backend="headless", workspace=, dwg=<sheet>, layout=)` exports the sheet and proves
+   the page size. Pass `paper_window=` or `model_window=` to zoom. **Look at it** (§4).
+4. `cad_compare(workspace=, sheets=[...])` renders each sheet twice. The before comes from a fresh
+   staging of the job's files; the after loads the edited copies. It returns numbered regions as
+   `paper_window`s (inches from the bottom-left), so a region can go straight back to
+   `cad_render` for a close look. Red is removed, blue is added.
+   - **Every region should be an edit you meant.** Anything else is a side effect: find it before
+     handing over.
+   - **Pass every other sheet that xrefs an edited file** in `sheets=`. Each must come back at 0
+     (`side_effects_clear: true`). The tool does not find these sheets for you, so list them;
+     on Awad, CS and A2.1 also loaded the plan. A side-effect sheet that `loads_edited` nothing can
+     only come back 0, and it's flagged as such.
+   - **A 0 is a claim; read its proof.** `ink_pct` of both pages, `changed_px`, and
+     `zero_is_meaningful`, which is false for a blank page or identical files. A workspace with
+     nothing edited is flagged as a control run. On a real control, two exports of one sheet were
+     pixel-identical, so a 0 there is real.
+5. **Hand over:** the `promote` list, the overlay PDF and the HTML viewer (overlay, swipe, blink,
+   side by side). The user reviews them and copies the files. The server never does.
+
+**The before has to be rendered on this PC from the last-issued DWG.** A PDF plotted elsewhere,
+with other fonts or another ctb, lights up every label, and every region is then noise. For the
+same reason, freeze old `REV CLOUD*` layers in the after copy before a revision compare.
+Otherwise one old whole-sheet cloud makes one region the size of the sheet.
+
+Timing, for planning: ~58 s for 2 sheets x 2 layouts, about 25 s of it in the console.

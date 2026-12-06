@@ -1,6 +1,6 @@
 """Serving the playbook. MCP_DESIGN §5: the highest-value tool here, and not a CAD feature.
 
-The playbook is 46 sections of knowledge that is **not derivable from the API**: that a
+The playbook is ~50 sections of knowledge that is **not derivable from the API**: that a
 dimension's bounding box spans its extension lines, so dimensions have to be measured by their
 text box; that a beam tag's bbox is its leader and is 110 inches wide; that a table bbox wider
 than the sum of its columns means breaking is on; that on one plan a bearing wall sits exactly
