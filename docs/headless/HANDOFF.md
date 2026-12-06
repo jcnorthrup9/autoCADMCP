@@ -28,6 +28,25 @@ the friction is setup, not features:
   and one worked example.
 - **Bug proof:** a few real revisions done end to end through the server, not through scripts.
 
+**Packaging (John asked 2026-12-05 for a "real app" install).** A setup.exe with folder pickers is
+doable. Recommended order (not started):
+1. **`cadmcp setup` + `cadmcp doctor`:**
+   - A small wizard (tkinter folder and file pickers) asks for the AutoCAD `accoreconsole.exe`, the
+     LISP folder, and where scratch and state go (the `JohnExport` rule).
+   - It writes the user config and registers the server with Claude (`claude mcp add` at user scope).
+   - `doctor` checks Python, the dependencies, AutoCAD COM, the console, and the skill index.
+2. **Wrap it in an Inno Setup `setup.exe`** once that's stable. Inno Setup is free and gives the
+   standard Windows wizard: a Browse dialog, custom input pages, a Start-menu entry, and an entry in
+   Add/Remove Programs. It bundles an embedded Python, so the partner doesn't need to install one.
+3. **Alternative if he uses the Claude desktop app:** an `.mcpb` bundle (Claude Desktop
+   extension). One click installs it, and its `user_config` can ask for directories and files with
+   pickers. Check the current spec before relying on it.
+4. **Prerequisites that no installer removes:** his own Claude subscription with Claude Code, and
+   AutoCAD 2025, because the console path is version-specific.
+
+**Cross-learning with Corvid:** see `docs/CROSSOVER.md`. That file is the one copy. Items A1-A3
+(benchmark, zero-cost smoke, units) are cadmcp's share.
+
 **After step 6: PJC office standards.** The office now has written drawing standards. John wants the
 server to enforce them; see `OneDrive\...\02 - Materials\PJC STANDARDS LIBRARY\00 - Library Admin\HANDOFF -
 2026-12-05 office standards.md`, "MCP tie-in". In short:
