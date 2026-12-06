@@ -26,6 +26,8 @@ CADKIT_SCRATCH  where renders, state dumps and headless workspaces go. Default <
 CADKIT_ACC      accoreconsole.exe, for headless runs (key acc_exe; acc_timeout, default 90 s)
 CADKIT_LISP_DIR the only folder cad_plan(lisp=[...]) inlines libraries from, by name
                 (key lisp_dir; default ~/Documents/AutoCAD/Lisp)
+CADKIT_STANDARDS the office's standards TOML that cad_check checks against (key standards;
+                default none). For PJC: PJC STANDARDS LIBRARY/01 - CAD Standards/pjc_standards.toml
 CADKIT_HOME     the autoCADMCP checkout, for the shim's import fallback
 CADKIT_LOG      DEBUG | INFO | WARNING | ERROR. Default INFO, to stderr.
 ```
@@ -142,6 +144,25 @@ by construction.
 | `py_raster` | `""` | `PY_RASTER`. Empty means rasterize in-process. **Do not set this to a versioned interpreter path** — a hardcoded `py -3.11` is exactly what an OS reinstall broke. |
 | `dpi_full`, `dpi_crop` | `60`, `150` | |
 | `plot_timeout` | `90.0` | seconds to wait for `-PLOT` |
+
+### Office standards
+
+| key | default | notes |
+|---|---|---|
+| `standards` | `""` (none) | `CADKIT_STANDARDS`. The office's standards TOML. Set, `cad_check` also checks fonts, printed text height and plot style (`cadkit.standards`, playbook §50). A path, not a default: the file is the office's, and where it lives is each user's setup. |
+| `refuse_font_substitution` | `true` | a headless PDF whose console run reported a missing font is refused (Office Standards §2). `cad_render(fonts="review")` returns it marked `deliverable: false`. |
+
+The standards file's shape (all heights are plotted inches; fractions may be strings):
+
+```toml
+[standards]  name, status
+[text]       style = "Arial Baltic", fonts = ["arial.ttf", ...], families = ["Arial"],
+             min_plotted = "3/32"           # required: style, fonts, min_plotted
+[heights]    note, dimension, label, subtitle, title
+[plot]       ctb = "PJCPlot.ctb", media_hint = "ARCH"   # these override ctb/media_hint here
+[pdf]        fonts = ["ArialMT", "Arial-"]   # prefixes a PDF's fonts may start with
+[revisions]  delta_block, delta_layer, cloud_layer
+```
 
 ### COM
 

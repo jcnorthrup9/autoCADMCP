@@ -156,13 +156,21 @@ def _run(staged: str, body: list[str], work_dir: str, cfg: Config, what: str):
 def render(staged: str, out_dir: str, *, work_dir: str, layout: str | None = None,
            paper_window=None, model_window=None, dpi: int | None = None,
            measure_ink: bool = False, attach: bool = False, cfg: Config | None = None,
-           stem: str = "render") -> dict:
+           stem: str = "render", fonts: str = "refuse") -> dict:
     """Export one layout of `staged` to a unique PDF, assert its paper, and finish as live does.
 
     One console run when the layout is named; two when it has to be found first (no layout,
     or a `model_window`, whose covering viewport decides the sheet).
+
+    `fonts`: "refuse" (the default, when `cfg.refuse_font_substitution`) refuses a PDF from a
+    run whose console reported a missing font -- the drawing or an xref names a font this PC
+    lacks, so AutoCAD drew other letters (Awad, 2026-12-05: lowercase room names that read as
+    capitals on the author's PC). "review" returns it, marked `deliverable: false`: fine for an
+    overlay, where both sides substitute alike, and for looking.
     """
     cfg = cfg or Config()
+    if fonts not in ("refuse", "review"):
+        raise Refused(f"fonts={fonts!r}: 'refuse' or 'review'.")
     if model_window is not None and paper_window is not None:
         raise Refused("pass model_window or paper_window, not both: they are two different "
                       "coordinate systems and nothing can reconcile them for you.",
@@ -196,6 +204,16 @@ def render(staged: str, out_dir: str, *, work_dir: str, layout: str | None = Non
         raise Refused(f"-EXPORT produced no PDF (log says {status!r}). This is a failed export, "
                       "not an empty sheet.", layout=layout, pdf=pdf, log=r.log_text,
                       stdout_tail=r.stdout_tail)
+    missing = r.fonts
+    if missing and fonts == "refuse" and cfg.refuse_font_substitution:
+        raise Refused(
+            "the export ran with missing fonts, so this PDF does not show the drawing's real "
+            "lettering and is not a deliverable: "
+            + "; ".join(f"{m['missing']} -> {m['substitute'] or 'nothing (may not plot)'}"
+                        for m in missing)
+            + ". Install the fonts, or convert the styles (Office Standards 5). "
+              "fonts='review' returns the PDF for looking, marked not a deliverable.",
+            fonts_missing=missing, pdf=pdf, layout=layout)
     size = assert_page_size(pdf, cfg)
     #: -EXPORT plots through AutoCAD's own PDF preset, not the layout's device (plot.log on the
     #: real console: "AutoCAD PDF (General Documentation).pc3" for a "DWG To PDF.pc3" layout),
@@ -206,5 +224,10 @@ def render(staged: str, out_dir: str, *, work_dir: str, layout: str | None = Non
            "console_seconds": [round(s, 1) for s in runs]}
     out = finish(out, out_dir, paper_window=paper_window, mapped=mapped, dpi=dpi,
                  measure_ink=measure_ink, attach=attach, cfg=cfg, stem=stem)
+    if missing:
+        out["fonts_missing"] = missing
+        out["deliverable"] = False
+        flags.append("NOT A DELIVERABLE: rendered with substituted fonts ("
+                     + ", ".join(m["missing"] for m in missing) + ")")
     out["flags"] = flags
     return out

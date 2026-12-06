@@ -363,6 +363,67 @@ def render(session, dwg: str | None, workspace: str | None, hints: dict | None =
     return out
 
 
+# ------------------------------------------------------------------ standards
+def load_standards(session):
+    """The office standards named by `cfg.standards`, or a refusal that says how to name them."""
+    from cadkit import standards
+
+    if not session.cfg.standards:
+        raise Refused("no office standards are configured. Set `standards` in the job's "
+                      "cadkit.toml, or CADKIT_STANDARDS, to the office's standards TOML (for PJC: "
+                      "pjc_standards.toml in PJC STANDARDS LIBRARY/01 - CAD Standards).")
+    return standards.load(session.cfg.standards)
+
+
+def check_standards(session, dwg: str | None, workspace: str | None = None,
+                    hints: dict | None = None) -> dict:
+    """One drawing against the office standards, on a staged copy, in one console run.
+
+    A drawing already in a workspace (or `workspace=`) is checked there, so an edited copy can
+    be checked before it is promoted. A job drawing otherwise goes into a throwaway workspace
+    that is removed afterwards: a check leaves nothing behind.
+    """
+    from cadkit import standards
+
+    std = load_standards(session)
+    throwaway = None
+    if workspace or (dwg and _containing_workspace(session, dwg)):
+        ws, entry, staged, notes = resolve_target(session, dwg, workspace, hints, read_only=True)
+    else:
+        if not dwg:
+            raise Refused("the standards check needs dwg= (a job drawing or a staged copy) or "
+                          "workspace=.")
+        dwg = os.path.abspath(dwg)
+        if not os.path.isfile(dwg):
+            raise Refused(f"no such drawing: {dwg}")
+        throwaway = Workspace.create(session.paths,
+                                     os.path.splitext(os.path.basename(dwg))[0] + "_check")
+        notes = []
+    try:
+        if throwaway is not None:
+            ws = throwaway
+            entry = ws.stage(dwg, role="target", hints=hints, lister=_lister(session, ws))
+            staged = ws.path(entry)
+        ws.refresh_aliases()
+        dump, run = standards.collect(staged, work_dir=os.path.join(ws.root, "_runs"),
+                                      cfg=session.cfg)
+        result = standards.check(dump, std, session.cfg)
+    finally:
+        if throwaway is not None:
+            shutil.rmtree(throwaway.root, ignore_errors=True)
+    flags = list(notes) + standards.flags(result, std)
+    if run.fonts:
+        flags.append("FONTS MISSING ON THIS PC: "
+                     + ", ".join(f"{m['missing']} -> {m['substitute'] or 'nothing'}"
+                                 for m in run.fonts)
+                     + ". A headless PDF of this drawing is refused until they are installed "
+                       "or the styles converted.")
+    return {"dwg": entry.origin or staged, "checked_copy": None if throwaway else staged,
+            "standards": std.path, "standards_status": std.status, **result,
+            **({"fonts_missing": run.fonts} if run.fonts else {}),
+            "console_seconds": round(run.seconds, 1), "flags": flags}
+
+
 # ------------------------------------------------------------------ compare
 #: Overlays attached to one reply, changed sheets first. The rest keep their paths.
 COMPARE_ATTACH = 4
@@ -471,7 +532,9 @@ def compare_sheets(session, workspace: str, sheets: list | None = None,
             affected = [r for r in reached if r in edited]
             stem = os.path.splitext(os.path.basename(origin))[0]
             for name in names:
-                kw = dict(layout=name, attach=False, cfg=session.cfg)
+                #: "review": both sides substitute the same fonts on this PC, so the overlay is
+                #: still a true diff. The renders are not deliverables, and the flag says so.
+                kw = dict(layout=name, attach=False, cfg=session.cfg, fonts="review")
                 rb = headless_render.render(before_dwg, out_dir, work_dir=runs_b,
                                             stem=f"{stem}_before", **kw)
                 ra = headless_render.render(after_dwg, out_dir, work_dir=runs_a,
@@ -481,6 +544,11 @@ def compare_sheets(session, workspace: str, sheets: list | None = None,
                                     dpi=dpi, title=f"{os.path.basename(origin)} / {name}",
                                     html=html, attach=attach, cfg=session.cfg, stem=stem)
                 rf = list(extra) + c.pop("flags")
+                lost = {m["missing"] for m in rb.get("fonts_missing", []) + ra.get("fonts_missing", [])}
+                if lost:
+                    rf.append(f"fonts missing on this PC ({', '.join(sorted(lost))}): the overlay "
+                              "is valid (both sides substitute alike), but neither render is a "
+                              "deliverable")
                 if role == "side_effect" and edited and not affected:
                     rf.append("this sheet loads none of the edited files, so it could only "
                               "come back 0; it checks nothing about the edit.")

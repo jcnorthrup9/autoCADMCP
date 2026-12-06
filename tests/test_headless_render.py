@@ -66,7 +66,10 @@ FAKE = textwrap.dedent(r'''
     if log:
         log.write("".join(ln + "\n" for ln in out))
         log.close()
-    sys.stdout.buffer.write("Command: done\n".encode("utf-16-le"))
+    if "cks:dump" in text and "standards_dump" in d:
+        open(vars_["cks:dp"] + ".0", "w").write(d["standards_dump"])
+    for ln in d.get("stdout", []) + ["Command: done"]:
+        sys.stdout.buffer.write((ln + "\n").encode("utf-16-le"))
 ''')
 
 VP = {"5": "52CD", "410": "A1.1 Plan", "10": [18.0, 12.0, 0.0], "12": [0.0, 0.0, 0.0],
@@ -233,3 +236,110 @@ def test_media_is_refused_headless_and_workspace_is_refused_live(job):
     assert not out["ok"] and "page setup" in out["refused"]
     out = srv.cad_render(job["sess"], dwg=job["dwg"], workspace="x")
     assert not out["ok"] and "backend='headless'" in out["refused"]
+
+
+# ---- missing fonts (Office Standards section 2) ---------------------------------------------
+#: What the real console printed for the Awad A3.1 sheet, 2026-12-05.
+AWAD_STDOUT = ["Regenerating model.", "Substituting [simplex.shx] for [archt.shx].",
+               "Substituting [simplex.shx] for [archs.shx].", "Missing font.  Text may not plot",
+               "Missing font.  Text may not plot[arch-ss.shx] could not be located.",
+               '"20-X- Floor Plan" loaded: C:/x/20-X- Floor Plans.dwg']
+
+
+@pytest.fixture
+def awad(tmp_path):
+    p = tmp_path / "scratch" / "A3.dwg"
+    p.parent.mkdir()
+    p.write_text(json.dumps({**DRAWING, "stdout": AWAD_STDOUT}), encoding="utf-8")
+    return str(p)
+
+
+def test_the_console_names_each_missing_font_once():
+    got = headless.font_problems("\n".join(AWAD_STDOUT + AWAD_STDOUT))
+    assert got == [{"missing": "archt.shx", "substitute": "simplex.shx"},
+                   {"missing": "archs.shx", "substitute": "simplex.shx"},
+                   {"missing": "arch-ss.shx", "substitute": None}]
+    assert headless.font_problems("Command: done") == []
+
+
+def test_a_render_with_substituted_fonts_is_refused(fake, awad, tmp_path):
+    with pytest.raises(Refused, match="not a deliverable") as ex:
+        go(awad, tmp_path, layout="A1.1 Plan")
+    assert "archs.shx -> simplex.shx" in str(ex.value)
+    assert "arch-ss.shx -> nothing" in str(ex.value)
+
+
+def test_review_returns_it_marked_not_a_deliverable(fake, awad, tmp_path):
+    out = go(awad, tmp_path, layout="A1.1 Plan", fonts="review")
+    assert out["deliverable"] is False and len(out["fonts_missing"]) == 3
+    assert any(f.startswith("NOT A DELIVERABLE") for f in out["flags"])
+
+
+def test_a_clean_render_says_nothing_about_fonts(fake, dwg, tmp_path):
+    out = go(dwg, tmp_path, layout="A1.1 Plan")
+    assert "deliverable" not in out and "fonts_missing" not in out
+    assert out["pdf_fonts"] == []          # the fake draws a rectangle, no text
+
+
+def test_the_refusal_can_be_turned_off_for_a_job(fake, awad, tmp_path):
+    out = headless_render.render(awad, str(tmp_path / "out"), work_dir=str(tmp_path / "runs"),
+                                 cfg=Config(refuse_font_substitution=False), layout="A1.1 Plan")
+    assert out["deliverable"] is False
+
+
+# ---- cad_check(backend="headless"): the office standards ------------------------------------
+@pytest.fixture
+def std_job(tmp_path, fake):
+    from tests.test_standards import TOML, drawing
+    office = tmp_path / "office.toml"
+    office.write_text(TOML, encoding="utf-8")
+    root = tmp_path / "job"
+    (root / "cad").mkdir(parents=True)
+    (root / "cadkit.toml").write_text(f'standards = "{office.as_posix()}"\n')
+    d = root / "cad" / "A1.1.dwg"
+    d.write_text(json.dumps({**DRAWING, "standards_dump": drawing()}), encoding="utf-8")
+    return {"sess": srv.Session(job=str(root)), "dwg": str(d), "root": root}
+
+
+def test_a_standards_check_reports_findings_and_leaves_no_workspace(std_job):
+    before = file_hash(std_job["dwg"])
+    out = srv.cad_check(std_job["sess"], dwg=std_job["dwg"], backend="headless")
+    assert out["ok"] is False and out["standards_ok"] is False
+    sheet = out["sheets"][0]
+    assert sheet["counts"]["font"] == 2 and sheet["counts"]["ctb"] == 1
+    assert sheet["checked_copy"] is None                 # a throwaway copy, gone
+    assert any("print under" in f for f in out["flags"])
+    assert out["verdict"].startswith("STANDARDS: ")
+    ws_dir = std_job["sess"].paths.scratch
+    assert not os.listdir(os.path.join(ws_dir, "workspaces"))
+    assert file_hash(std_job["dwg"]) == before
+
+
+def test_a_standards_check_without_standards_says_how_to_set_them(job):
+    out = srv.cad_check(job["sess"], dwg=job["dwg"], backend="headless")
+    assert not out["ok"] and "no office standards are configured" in out["refused"]
+
+
+def test_live_cad_check_adds_the_standards_from_the_file_as_saved(std_job, monkeypatch):
+    from tests import fakes
+    doc = fakes.Document(std_job["dwg"], layouts=[fakes.Layout("A1")], saved=False)
+    monkeypatch.setattr(srv.Session, "doc", lambda self, dwg=None: doc)
+    out = srv.cad_check(std_job["sess"])
+    assert out["pass"] is True and out["ok"] is True          # the sheet invariants hold
+    assert out["standards_ok"] is False                        # the standards don't
+    assert out["verdict"].startswith("ALL SHEET CHECKS PASS; STANDARDS: ")
+    sr = out["sheets"][0]["standards"]
+    assert "AS SAVED" in sr["flags"][0]
+    skipped = srv.cad_check(std_job["sess"], standards=False)
+    assert "standards_ok" not in skipped and "standards=False" in skipped["notes"][0]
+
+
+def test_live_cad_check_without_standards_notes_it_and_does_not_run_them(job, monkeypatch):
+    from tests import fakes
+    doc = fakes.Document(job["dwg"], layouts=[fakes.Layout("A1")])
+    monkeypatch.setattr(srv.Session, "doc", lambda self, dwg=None: doc)
+    out = srv.cad_check(job["sess"])
+    assert out["ok"] and "standards_ok" not in out
+    assert "none configured" in out["notes"][0]
+    out = srv.cad_check(job["sess"], standards=True)
+    assert not out["ok"] and "no office standards are configured" in out["refused"]

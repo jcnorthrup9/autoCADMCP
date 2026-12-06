@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import subprocess
 import time
 import uuid
@@ -211,6 +212,33 @@ def decode_console(raw: bytes) -> str:
     return raw.decode("utf-16-le", errors="replace").replace("\0", "").replace("\r\n", "\n")
 
 
+#: What the console prints when a drawing (or one of its xrefs) names a font this PC lacks,
+#: as seen on the real console with the Awad A3.1 sheet (2026-12-05):
+#:
+#:     Substituting [simplex.shx] for [archs.shx].
+#:     Missing font.  Text may not plot[arch-ss.shx] could not be located.
+#:
+#: They come at load time, long before the stdout tail, so the whole output is searched.
+_SUBST = re.compile(r"Substituting \[([^\]]+)\] for \[([^\]]+)\]")
+_MISSING = re.compile(r"\[([^\]]+)\] could not be located")
+
+
+def font_problems(text: str) -> list[dict]:
+    """Each font the console reported missing, once: `{"missing", "substitute"}`.
+
+    `substitute` is None where AutoCAD found nothing to swap in ("could not be located");
+    that text may not plot at all.
+    """
+    out: dict[str, dict] = {}
+    for sub, missing in _SUBST.findall(text or ""):
+        out.setdefault(missing.casefold(), {"missing": missing, "substitute": sub})
+    for missing in _MISSING.findall(text or ""):
+        out.setdefault(missing.casefold(), {"missing": missing, "substitute": None})
+    if not out and "Missing font" in (text or ""):
+        out["?"] = {"missing": "?", "substitute": None}
+    return list(out.values())
+
+
 def _tail(text: str, n: int) -> list[str]:
     return [ln for ln in text.splitlines() if ln.strip()][-n:]
 
@@ -229,6 +257,10 @@ class RunResult:
     hash_after: str | None
     saved_requested: bool
     flags: list[str] = field(default_factory=list)
+    #: Fonts the console reported missing while loading the drawing and its xrefs
+    #: (`font_problems`). Not a flag here: a run that only reads or edits is fine with a
+    #: substituted font. A PDF made by such a run is not a deliverable; the renderer decides.
+    fonts: list[dict] = field(default_factory=list)
 
     @property
     def changed(self) -> bool:
@@ -245,6 +277,8 @@ class RunResult:
         d.update(ok=self.ok, status=self.status, exit_code=self.exit_code,
                  seconds=round(self.seconds, 1), dwg=self.dwg, script=self.script,
                  dwg_changed=self.changed, log=self.log_text, stdout_tail=self.stdout_tail)
+        if self.fonts:
+            d["fonts_missing"] = self.fonts
         return d
 
 
@@ -345,7 +379,7 @@ def run(dwg: str | os.PathLike, body: Sequence[str] | str, *,
     res = RunResult(dwg=dwg, script=scr, status=status, exit_code=proc.returncode,
                     timed_out=timed_out, seconds=seconds, stdout_tail=_tail(out, tail),
                     log_text=log_text, hash_before=before, hash_after=after,
-                    saved_requested=save, flags=flags)
+                    saved_requested=save, flags=flags, fonts=font_problems(out))
     for f in flags:
         log.warning("headless: %s", f)
     return res

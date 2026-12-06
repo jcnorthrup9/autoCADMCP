@@ -8,7 +8,8 @@ cold, in `D:\20_Experiments\autoCADMCP`. **Read `docs/STATUS.md` first, then thi
 promotion, `lisp=`), §48 (headless pitfalls, every one from this file and the progress notes) and
 §49 (the review loop: plan, modify, render, compare with side-effect sheets, hand over). The index
 is re-frozen and the suite passes. `topic="headless"` finds all three sections.
-**The MCP server must be restarted** to load steps 4-6. Do that before any real use.
+**The MCP server must be restarted** to load steps 4-6 and the standards checks below. Do that
+before any real use, and add `CADKIT_STANDARDS` to the server's env (see "PJC office standards").
 
 Not done yet, and worth doing before the server goes to John's PJC partner (see "Before sharing"
 below):
@@ -50,10 +51,44 @@ doable. Recommended order (not started):
 **After step 6: PJC office standards.** The office now has written drawing standards. John wants the
 server to enforce them; see `OneDrive\...\02 - Materials\PJC STANDARDS LIBRARY\00 - Library Admin\HANDOFF -
 2026-12-05 office standards.md`, "MCP tie-in". In short:
-- Read a `pjc_standards.toml` kept beside the Office Standards.
-- Add `cad_check` rules: non-Arial text styles, text under 3/32" printed at the viewport scale, layouts not on `PJCPlot.ctb`.
-- Make `cad_render(backend="headless")` refuse a PDF whose console log says "Substituting" or "Missing font".
-- Default new text to `Arial Baltic` at the viewport's height.
+- **Done 2026-12-05 (not committed), the checks.**
+  - **The standards file:** `pjc_standards.toml` now sits beside the Office Standards. The server
+    reads it through `standards` / `CADKIT_STANDARDS` (no default path).
+  - **`cad_check` rules** (`cadkit/standards.py`): non-Arial text styles and inline MTEXT
+    fonts; text printed under 3/32" (through each viewport's scale, xrefs, blocks and dimension
+    text included); layouts not on `PJCPlot.ctb` or ARCH paper.
+    - They run headless on a copy of the file as saved, about 3-6 s, and leave no workspace.
+    - Live `cad_check` adds them as `standards_ok` and keeps `pass` for the sheet invariants.
+    - `cad_check(backend="headless")` runs only the standards.
+  - **Headless `cad_render`** refuses when the console reports a missing font. `fonts="review"`
+    returns the PDF marked `deliverable: false`. `cad_compare` renders as review and flags it.
+    Every render lists `pdf_fonts`, and a non-Arial font is flagged when standards are set.
+  - **Playbook §50** covers the rules (report, don't fix; read the samples; confirm on a
+    render). `docs/CONFIG.md` covers the keys and the TOML shape.
+  - **Tests:** `tests/test_standards.py` (16) and 9 more in `test_headless_render.py`. Suite: 570.
+  - **Verified for real over stdio** on scratch copies:
+    - Awad A3.1 gave 5 findings: Felix Titling room names (31), `romans` (21), the elevations
+      xref's Felix (5), and 43 paper-space items under 3/32" (title-block labels at 0.065", and
+      imported-PDF text at 5/64").
+    - The default render was refused (archt/archs/arch-ss.shx). `fonts="review"` listed
+      `FelixTitlingMT` and flagged it.
+    - Ajit A4.1: `acad.ctb` on both layouts, MJR's Felix Titling in the plan xref, and 3/64"-5/64"
+      room labels in the 1:64 view.
+    - The calculated "FREEZER" at 0.0496" printed measured ~0.05" on a 400 dpi crop.
+  - **Found on the way:**
+    - An xref's entities come back from `entget` with the xref database's own handles, so two
+      xrefs collide (`#1F` is every xref's model space). The dump groups by block section,
+      not by owner.
+    - The console prints the font messages at load time, far above the stdout tail, so the runner
+      searches the whole output (`headless.font_problems`, `RunResult.fonts`).
+  - **John's decisions (2026-12-05), now in the Office Standards:**
+    - The title block is exempt from the minimum height. **Next code task:** skip text that comes
+      through the title block (by `cfg.tb_hint` on the block or xref name, or `[text]
+      exempt_blocks` in the TOML), and say so in `notes`.
+    - Arial is the font. Awad gets converted to Arial later, as a separate task, not in the
+      checker.
+- **Not done:** default new text to `Arial Baltic` at the viewport's height (`[heights]` in the
+  TOML is ready for it).
 - Revision deltas: turn `cad_compare` regions into clouds plus a `Delta` block, and add the delta row across the set.
   - **Started 2026-12-05:** the calibration and design are in `docs/headless/REVISIONS.md`. Its last section is the spec for `pjc-rev.lsp`, which is the next task.
 

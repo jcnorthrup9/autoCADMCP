@@ -102,6 +102,17 @@ class Config:
     #: files in it, never a path, and the plan records each file's hash.
     lisp_dir: str = os.path.join(os.path.expanduser("~"), "Documents", "AutoCAD", "Lisp")
 
+    # ---- office standards (cadkit.standards) --------------------------------
+    #: The office's machine-readable standards (for PJC, `pjc_standards.toml` beside the
+    #: Office Standards). Empty means none: `cad_check` then checks only the sheet invariants
+    #: above and says so. A path, not a default under anyone's OneDrive: the file is the
+    #: office's, and where it lives is each user's setup.
+    standards: str = ""
+    #: A headless PDF whose console run reported a missing font is refused (Office Standards
+    #: section 2: no substituted fonts in anything issued). `cad_render(fonts="review")` gets
+    #: it anyway, marked not a deliverable; `cad_compare` always renders that way.
+    refuse_font_substitution: bool = True
+
     # ---- COM ----------------------------------------------------------------
     #: ObjectDBX version ladder, tried in order. AutoCAD 2025 is "25".
     dbx_versions: tuple = ("25", "24", "23", "")
@@ -141,6 +152,7 @@ _SCALARS: dict = {
     "retry_n": int, "retry_wait": float, "robust_n": int, "robust_wait": float,
     "require_plan": bool, "require_skill": bool, "plan_ttl": float,
     "acc_exe": str, "acc_timeout": float, "lisp_dir": str,
+    "standards": str, "refuse_font_substitution": bool,
 }
 
 #: Env var -> field. Keeps the names the scripts already use.
@@ -155,6 +167,7 @@ _ENV = {
     "CADKIT_REQUIRE_SKILL": "require_skill",
     "CADKIT_ACC": "acc_exe",
     "CADKIT_LISP_DIR": "lisp_dir",
+    "CADKIT_STANDARDS": "standards",
 }
 
 

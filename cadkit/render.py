@@ -355,6 +355,23 @@ def render(doc: Any, out_dir: str, layout: str | None = None,
                   measure_ink=measure_ink, attach=attach, cfg=cfg, stem=stem)
 
 
+def pdf_fonts(pdf_path: str) -> list[str]:
+    """The font names a PDF embeds or references, as its Properties -> Fonts lists them.
+
+    Office Standards section 2, step 2. SHX text is plotted as strokes, not as a font, so an
+    SHX substitution does not show here; the console log (`headless.font_problems`) is what
+    catches that.
+    """
+    import pymupdf
+    names: set = set()
+    with pymupdf.open(pdf_path) as doc:
+        for page in doc:
+            for f in page.get_fonts(full=False):
+                if f[3]:
+                    names.add(f[3].split("+", 1)[-1])
+    return sorted(names)
+
+
 def finish(out: dict, out_dir: str, *, paper_window=None, mapped: dict | None = None,
            dpi: int | None = None, measure_ink: bool = False, attach: bool = False,
            cfg: Config | None = None, stem: str = "render") -> dict:
@@ -369,6 +386,10 @@ def finish(out: dict, out_dir: str, *, paper_window=None, mapped: dict | None = 
         out["model_window"] = mapped["model_window"]
         out["through"] = mapped["through"]
         out["viewports_harvested"] = mapped["viewports_harvested"]
+    try:
+        out["pdf_fonts"] = pdf_fonts(out["pdf"])
+    except Exception as ex:  # pragma: no cover - a PDF pymupdf just rasterized
+        out["pdf_fonts_error"] = str(ex)[:120]
     if measure_ink:
         out.update(is_clear(png))
     if attach:

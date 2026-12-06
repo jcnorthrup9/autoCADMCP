@@ -268,7 +268,8 @@ async def cad_render(dwg: str | None = None, layout: str | None = None,
                      attach: bool = True,
                      model_window: list[float] | None = None,
                      backend: str = "live", workspace: str | None = None,
-                     xref_hints: dict[str, str] | None = None) -> list[dict | Image]:
+                     xref_hints: dict[str, str] | None = None,
+                     fonts: str = "refuse") -> list[dict | Image]:
     """Plot a layout and HAND YOU THE PICTURE, having asserted the page size first. LOOK AT
     IT -- geometry narrows a shortlist, a picture decides.
 
@@ -302,11 +303,17 @@ async def cad_render(dwg: str | None = None, layout: str | None = None,
     size is still asserted. Model space is refused -- pass `model_window=` and the layout
     whose viewport covers it is rendered. Each render is a few seconds of console time per
     run; finding the layout first (no `layout=`, or a `model_window=`) is one extra run.
+
+    A headless render is REFUSED when the console reports a missing font (an SHX or TTF the
+    drawing or an xref names that this PC lacks): AutoCAD drew other letters, so the PDF is not
+    what the drawing says. `fonts="review"` returns it anyway, marked `deliverable: false`, for
+    looking only. The reply lists `pdf_fonts`; with office standards configured, a non-Arial
+    font in the PDF is flagged.
     """
     payload = await _run(srv.cad_render, dwg=dwg, layout=layout, paper_window=paper_window,
                          dpi=dpi, media=media, measure_ink=measure_ink, attach=attach,
                          model_window=model_window, backend=backend, workspace=workspace,
-                         xref_hints=xref_hints)
+                         xref_hints=xref_hints, fonts=fonts)
     return [payload, *_image_blocks(payload)]
 
 
@@ -373,7 +380,10 @@ async def cad_compare(before: str | None = None, after: str | None = None,
 
 async def cad_check(dwg: str | None = None, paths: list[str] | None = None,
                     baseline_tag: str | None = None,
-                    capture_baseline: str | None = None) -> dict:
+                    capture_baseline: str | None = None, backend: str = "live",
+                    workspace: str | None = None,
+                    xref_hints: dict[str, str] | None = None,
+                    standards: bool | None = None) -> dict:
     """The standing sheet invariants: plot origin at 0,0, title block at 0,0, the expected
     media and plot style table, no renderer as the plot device, and every real viewport
     display-locked.
@@ -381,9 +391,23 @@ async def cad_check(dwg: str | None = None, paths: list[str] | None = None,
     Optionally diff against a baseline captured earlier with `capture_baseline`, which is how
     you prove an edit disturbed nothing it was not meant to. Note that the first
     `AcDbViewport` in a layout is that layout's own pseudo-viewport and is correctly ignored.
+
+    **Office standards.** When the server is configured with the office's standards file
+    (`standards` in cadkit.toml or CADKIT_STANDARDS), each drawing is also checked against it,
+    headless, on a copy of the file AS SAVED (a few seconds per drawing; unsaved session
+    changes are not seen, and the reply says so): every text style printed text uses must be
+    Arial, nothing may print under the minimum height (model text through each viewport's
+    scale, xrefs and dimension text included), and every plotted layout must use the office
+    plot style. Results are in `sheets[i].standards` and `standards_ok`, kept apart from
+    `pass`: an inherited set fails the standards until someone decides to convert it, and that
+    is not a reason to hide a sheet-invariant failure. `standards=false` skips them.
+    `backend="headless"` checks the standards only, on a job drawing nobody has open or on a
+    workspace's edited copy (`workspace=`, or `dwg=` a staged copy) before it is promoted.
+    Report findings; never convert fonts or resize text unless the user asks.
     """
     return await _run(srv.cad_check, dwg=dwg, paths=paths, baseline_tag=baseline_tag,
-                      capture_baseline=capture_baseline)
+                      capture_baseline=capture_baseline, backend=backend,
+                      workspace=workspace, xref_hints=xref_hints, standards=standards)
 
 
 TOOL_FUNCS = (cad_context, cad_get_skill, cad_query, cad_plan, cad_modify, cad_undo,

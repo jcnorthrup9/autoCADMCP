@@ -1,6 +1,6 @@
 {
  "source": "playbook.md",
- "sha256": "11bc13508ec0efe213671193963ca290b8f38611f1167345a37ce2c02188139d",
+ "sha256": "349c48a7ac2a8c3891f76bc05f35b2e2f6adbdd1ea0cb6f64a90276dffde9fc2",
  "sections": [
   {
    "id": "1",
@@ -358,6 +358,13 @@
    "title": "The headless review loop: edit, render, compare, then hand over",
    "scope": "universal",
    "chars": 2437
+  },
+  {
+   "id": "50",
+   "slug": "office-standards-check-them-report-them",
+   "title": "Office standards: check them, report them, never fix them unasked",
+   "scope": "universal",
+   "chars": 2889
   }
  ]
 }

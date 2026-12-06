@@ -554,7 +554,7 @@ def cad_render(session: Session, dwg: str | None = None, layout: str | None = No
                media: str | None = None, measure_ink: bool = False,
                attach: bool = True, model_window: list | None = None,
                backend: str = "live", workspace: str | None = None,
-               xref_hints: dict | None = None) -> dict:
+               xref_hints: dict | None = None, fonts: str = "refuse") -> dict:
     """Plot a layout to PNG and prove the page size. Invariant 3.
 
     `attach` only prepares the send-sized copy and says whether it may be sent; the adapter in
@@ -567,7 +567,7 @@ def cad_render(session: Session, dwg: str | None = None, layout: str | None = No
                           "the layout's own page setup, and the page size is asserted after.")
         out = hl.render(session, dwg, workspace, xref_hints, layout=layout,
                         paper_window=paper_window, model_window=model_window, dpi=dpi,
-                        measure_ink=measure_ink, attach=attach)
+                        measure_ink=measure_ink, attach=attach, fonts=fonts)
     else:
         if workspace or xref_hints:
             raise Refused("workspace= and xref_hints= are for backend='headless'; the live "
@@ -583,6 +583,12 @@ def cad_render(session: Session, dwg: str | None = None, layout: str | None = No
         #: almost always the right inches of the wrong view, and this is the only record of
         #: which view it was.
         out["flags"].append("cropped through viewport " + out["through"]["describes"])
+    if session.cfg.standards and out.get("pdf_fonts"):
+        std = hl.load_standards(session)
+        odd = [f for f in out["pdf_fonts"] if not std.pdf_font_ok(f)]
+        if odd:
+            out["flags"].append(f"STANDARDS: the PDF uses non-Arial fonts {odd} (Office "
+                                "Standards 2, step 2)")
     if measure_ink and out.get("clear") is True:
         out["flags"].append("this window is CLEAR (ink below threshold)")
     att = out.get("attach") or {}
@@ -634,9 +640,39 @@ def cad_compare(session: Session, before: str | None = None, after: str | None =
 # ====================================================================== 8. check
 @envelope
 def cad_check(session: Session, dwg: str | None = None, paths: list | None = None,
-              baseline_tag: str | None = None, capture_baseline: str | None = None) -> dict:
-    """The standing sheet invariants: device, media, CTB, origin, title block, viewport lock."""
+              baseline_tag: str | None = None, capture_baseline: str | None = None,
+              backend: str = "live", workspace: str | None = None,
+              xref_hints: dict | None = None, standards: bool | None = None) -> dict:
+    """The standing sheet invariants, and the office standards when they are configured.
+
+    `pass` is the sheet invariants (device, media, CTB, origin, title block, viewport lock).
+    `standards_ok` is the office standards (fonts, printed text height, plot style), checked
+    headless on the drawing AS SAVED, and reported separately: an inherited set fails them
+    until someone decides to convert it (Office Standards 1, "Existing jobs"), and that must
+    not hide a sheet-invariant failure behind a standing one.
+    """
     targets = list(paths) if paths else [None if not dwg else dwg]
+    configured = bool(session.cfg.standards)
+    if standards and not configured:
+        hl.load_standards(session)                       # the refusal that says how
+    want_std = configured if standards is None else bool(standards)
+
+    if _backend(backend) == hl.BACKEND:
+        if baseline_tag or capture_baseline:
+            raise Refused("baselines are live-backend: they capture the session's layouts.")
+        if standards is False:
+            raise Refused("backend='headless' checks the office standards only; with "
+                          "standards=False there is nothing for it to do.")
+        hl.load_standards(session)                       # refuses, saying how, if unset
+        sheets = [hl.check_standards(session, t, workspace, xref_hints) for t in targets]
+        flags = [f for sh in sheets for f in sh["flags"]]
+        ok = all(sh["ok"] for sh in sheets)
+        n = sum(len(sh["findings"]) for sh in sheets)
+        return {"ok": ok, "pass": ok, "standards_ok": ok, "sheets": sheets, "flags": flags,
+                "verdict": "STANDARDS PASS" if ok else f"STANDARDS: {n} FINDING(S)"}
+    if workspace or xref_hints:
+        raise Refused("workspace= and xref_hints= are for backend='headless'.")
+
     baseline = None
     if baseline_tag:
         baseline = st.load(session.paths.scratch, baseline_tag).get("layouts")
@@ -644,18 +680,38 @@ def cad_check(session: Session, dwg: str | None = None, paths: list | None = Non
     sheets: list = []
     flags: list = []
     passing = True
+    std_ok = True
     for target in targets:
         doc = session.doc(target)
         result = sht.check(doc, baseline=baseline, cfg=session.cfg)
-        sheets.append(result.to_dict())
+        sheet = result.to_dict()
         flags.extend(result.flags)
         passing = passing and result.ok
         if capture_baseline:
             st.write(st.capture(doc, cfg=session.cfg), session.paths.scratch,
                      capture_baseline)
+        if want_std:
+            full = com.retry(lambda: doc.FullName)
+            sr = hl.check_standards(session, full)
+            if not com.retry(lambda: doc.Saved):
+                sr["flags"].insert(0, "the standards were checked on the file AS SAVED; this "
+                                      "session has unsaved changes they did not see")
+            sheet["standards"] = sr
+            flags.extend(sr["flags"])
+            std_ok = std_ok and sr["ok"]
+        sheets.append(sheet)
 
-    return {"ok": passing, "pass": passing, "sheets": sheets, "flags": flags,
-            "verdict": "ALL SHEET CHECKS PASS" if passing else f"{len(flags)} PROBLEM(S)"}
+    verdict = "ALL SHEET CHECKS PASS" if passing else f"{len(flags)} PROBLEM(S)"
+    out = {"ok": passing, "pass": passing, "sheets": sheets, "flags": flags}
+    if want_std:
+        out["standards_ok"] = std_ok
+        n = sum(len(sh["standards"]["findings"]) for sh in sheets)
+        verdict += "; STANDARDS PASS" if std_ok else f"; STANDARDS: {n} FINDING(S)"
+    else:
+        out["notes"] = ["office standards not checked: " + (
+            "standards=False" if configured else "none configured (cfg.standards)")]
+    out["verdict"] = verdict
+    return out
 
 
 TOOLS = {

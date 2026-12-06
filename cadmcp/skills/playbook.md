@@ -1199,3 +1199,44 @@ same reason, freeze old `REV CLOUD*` layers in the after copy before a revision 
 Otherwise one old whole-sheet cloud makes one region the size of the sheet.
 
 Timing, for planning: ~58 s for 2 sheets x 2 layouts, about 25 s of it in the console.
+
+## 50. Office standards: check them, report them, never fix them unasked
+The office's drawing standards (for PJC: `00 - PJC Office Standards.md`, with a machine-readable
+copy `pjc_standards.toml` beside it) are what a sheet must meet before it is issued. Point the
+server at the TOML with `standards` in cadkit.toml or `CADKIT_STANDARDS`. Unset, nothing below
+runs, and `cad_check` says so.
+
+**What `cad_check` checks**, headless, on a copy of each drawing as saved (about 3-6 s each):
+- **Fonts.** Every text style that printed text uses must be Arial (`Arial Baltic`), and so must
+  any inline MTEXT font override. Inherited sets fail this: Felix Titling, `romans`, arch*.shx.
+- **Printed height.** Nothing may print under 3/32". Model text is measured through each
+  viewport's scale (`height / scale`), xrefs and blocks included, with their insert scale and
+  rotation, and dimension text is the MTEXT in the dimension's own block. Hidden text is skipped:
+  layers off, frozen, frozen in that viewport, or set not to plot.
+- **Plot setup.** Every plotted layout on `PJCPlot.ctb` and ARCH paper.
+
+`pass` stays the sheet invariants; the standards come back as `standards_ok` and
+`sheets[i].standards`. `cad_check(backend="headless", dwg=...)` checks the standards only, on a
+job drawing nobody has open; with `workspace=` it checks an edited copy before promotion.
+
+**A headless render refuses when the console reports a missing font**
+("Substituting [simplex.shx] for [archs.shx]", "[arch-ss.shx] could not be located"). AutoCAD drew
+other letters, so the PDF is not what the drawing says. On Awad, lowercase room names that
+Felix Titling drew as capitals came out lowercase. `fonts="review"` returns the PDF marked
+`deliverable: false`, for looking only. `cad_compare` always renders that way, because both
+sides substitute the same fonts, so its diff stays true. The reply lists `pdf_fonts`, and a
+non-Arial font in it is flagged.
+
+**Rules:**
+- **Report, don't fix.** Never restyle, resize or re-case text in a set already under way
+  unless John or Peter asks (Office Standards 1, "Existing jobs"). A font change moves text on
+  every sheet. If asked, convert the whole set, then compare every sheet (Office Standards 5).
+- **Findings are grouped**, by style for fonts and by layout, viewport and height for small
+  text, with samples and handles. Read the samples before reporting: a group of title-block
+  labels at 0.065" is one decision for John, not 40 problems.
+- **Confirm a surprising height on a render.** Crop `cad_render` to the text at 300-400 dpi and
+  measure the letters. Ajit A4.1's "FREEZER" was computed at 0.0496" and measured 20 px at
+  400 dpi, about 0.05".
+- **Known limits** come back in `notes`: MTEXT inline `\H` height changes are not applied, a
+  clipped viewport counts as its rectangle, text in tables is not reached, and a twisted
+  viewport is skipped.
