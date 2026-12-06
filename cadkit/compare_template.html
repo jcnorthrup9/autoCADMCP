@@ -76,12 +76,31 @@
   #pickmsg { margin-top: 10px; min-height: 1.3em; }
   #pickmsg.err, #state.err { color: #ff8a80; }
   #pick small { display: block; margin-top: 10px; color: #8a919a; }
+  /* the set summary */
+  #set { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; background: #2a2f35; color: var(--ink); overflow: auto; padding: 14px 16px; }
+  #set header { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  #set header b { font-size: 15px; }
+  #setsum { color: #aab; }
+  #setgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .card { background: var(--bar); border: 1px solid #4a5158; border-radius: 8px; overflow: hidden; }
+  .card.go { cursor: pointer; }
+  .card.go:hover { border-color: var(--acc); }
+  .card .th { height: 170px; background: #fff center / contain no-repeat; }
+  .card .th.none { background: #3a3f45; }
+  .card .tx { padding: 8px 10px; }
+  .card .tx b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .pp { color: #8a919a; }
+  .res { font-weight: 600; margin-top: 3px; }
+  .res.changed { color: var(--acc); } .res.same { color: #9fd49f; } .res.only { color: #7fb2ff; }
+  .res.err { color: #ff8a80; } .res.zero { color: var(--warn); } .res.wait { color: #8a919a; }
+  .card .rv { color: #aab; margin-top: 2px; min-height: 1.2em; }
 </style>
 </head>
 <body>
 <div id="bar">
   <button id="open" title="Pick a before and an after PDF to compare (O)">Open PDFs…</button>
   <div class="grp" id="pagenav" hidden><button id="pgprev" title="Previous page of both PDFs">◀</button><span id="pgtxt"></span><button id="pgnext" title="Next page of both PDFs">▶</button></div>
+  <button id="setbtn" hidden title="The summary of every sheet in the set (S)">Set ▦</button>
   <b id="ttl"></b>
   <span id="verdict"></span>
   <div class="grp" id="modes">
@@ -117,6 +136,14 @@
   <footer>K = OK and next · F = flag and next · U = clear. Saved in this browser, and in Export ▸ Viewer.</footer>
 </aside>
 
+<section id="set" hidden>
+  <header><b id="settitle">Sheet set</b><span id="setsum"></span><span style="flex:1"></span>
+    <label><input type="checkbox" id="setchanged"> changed only</label>
+    <button id="setcsv">Summary (.csv)</button><button id="setpdf">Report (.pdf)</button>
+    <button id="setstop" hidden>Stop</button><button id="setclose">Close</button></header>
+  <div id="setgrid"></div>
+</section>
+
 <div id="pick" hidden>
   <h2>Compare two PDFs</h2>
   <div class="slot" data-k="before"><b>Before</b><button class="choose">Choose PDF…</button><span class="fn">or drop a PDF here</span>
@@ -129,6 +156,7 @@
     <label>Resolution <select id="dpi"><option>100</option><option>150</option><option selected>200</option><option>300</option></select> dpi</label>
     <span style="flex:1"></span>
     <button id="cancel">Cancel</button>
+    <button id="goall" disabled title="Compare every page pair and show a summary of the set">Compare all pages</button>
     <button id="go" class="go" disabled>Compare</button>
   </div>
   <div id="pickmsg"></div>
@@ -143,7 +171,7 @@ let D = /*DATA*/null;
 const PRISTINE = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
 const $ = s => document.querySelector(s);
 const view = $("#view"), world = $("#world"), state = $("#state");
-let W = 0, H = 0, GAP = 0, IM = null, REV = [], session = null;
+let W = 0, H = 0, GAP = 0, IM = null, REV = [], session = null, SET = null;
 let mode = "overlay", tf = { s: 1, x: 0, y: 0 }, blinkT = null, showAfter = true, cur = -1;
 
 // The same numbers as cadkit/compare.py, so a browser compare means what cad_compare means.
@@ -297,10 +325,12 @@ view.addEventListener("pointermove", e => { if (drag) { tf.x = e.clientX - drag.
 view.addEventListener("pointerup", () => { drag = null; view.classList.remove("drag"); });
 addEventListener("resize", () => { $("#rev").style.top = barH() + "px"; });
 addEventListener("keydown", e => {
-  if (!$("#pick").hidden) { if (e.key === "Escape" && D) closePick(); return; }
-  if (e.key === "Escape") { $("#expmenu").hidden = true; return; }
+  if (!$("#pick").hidden) { if (e.key === "Escape" && (D || SET)) closePick(); return; }
+  if (e.key === "Escape") { $("#expmenu").hidden = true; if (!$("#set").hidden && D) hideSet(); return; }
   if (e.target.closest && e.target.closest("input:not([type=checkbox]), textarea, select")) return;
   if (e.key === "o" || e.key === "O") { openPick(); return; }
+  if ((e.key === "s" || e.key === "S") && SET) { $("#set").hidden ? showSet() : hideSet(); return; }
+  if (!$("#set").hidden) return;
   if (!D) return;
   if (e.code === "Space") { e.preventDefault(); if (mode !== "blink") { mode = "blink"; build(); } clearInterval(blinkT); blinkT = null; flip(); }
   if (e.key === "ArrowRight") goto(cur + 1);
@@ -313,8 +343,8 @@ addEventListener("keydown", e => {
 });
 
 // ---------------------------------------------------------------- the review
-function reviewKey() {
-  const s = JSON.stringify([D.title, D.names, D.pages, D.regions]);
+function reviewKey(d = D) {
+  const s = JSON.stringify([d.title, d.names, d.pages, d.regions]);
   let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
   return "sheetcompare:" + (h >>> 0).toString(36);
 }
@@ -328,7 +358,8 @@ function saveReview() {
   D.review = REV;
   try { localStorage.setItem(reviewKey(), JSON.stringify(REV)); } catch (e) {}
 }
-function setStatus(i, s) { REV[i].s = REV[i].s === s ? "" : s; saveReview(); marks(); }
+// The ✓ / ⚑ buttons toggle; the K / F keys set (a second pass through a set must not undo the first).
+function setStatus(i, s, toggle) { REV[i].s = toggle && REV[i].s === s ? "" : s; saveReview(); marks(); }
 function revList() {
   const list = $("#revlist"); list.replaceChildren();
   if (!D.regions.length) { list.textContent = "No changes to review."; return; }
@@ -340,8 +371,8 @@ function revList() {
     const inp = el.querySelector("input"); inp.value = REV[i].note;
     inp.oninput = () => { REV[i].note = inp.value; saveReview(); };
     inp.onkeydown = e => { if (e.key === "Enter" || e.key === "Escape") inp.blur(); };
-    el.querySelector("button.ok").onclick = e => { e.stopPropagation(); setStatus(i, "ok"); };
-    el.querySelector("button.flag").onclick = e => { e.stopPropagation(); setStatus(i, "flag"); };
+    el.querySelector("button.ok").onclick = e => { e.stopPropagation(); setStatus(i, "ok", true); };
+    el.querySelector("button.flag").onclick = e => { e.stopPropagation(); setStatus(i, "flag", true); };
     el.onclick = e => { if (e.target !== inp) goto(i); };
     list.append(el);
   });
@@ -381,7 +412,11 @@ function slotUI(k) {
     pg.append(sel, ` of ${p.pages}`);
   } else if (p && p.pages === 1) pg.textContent = "1 page";
   $("#linkrow").hidden = !(picked.before && picked.after && picked.before.pages > 1 && picked.after.pages > 1);
+  pickButtons();
+}
+function pickButtons() {
   $("#go").disabled = !ready();
+  $("#goall").disabled = !(ready() && (picked.before.pages > 1 || picked.after.pages > 1));
 }
 async function setSlot(k, f) {
   if (f && !/\.pdf$/i.test(f.name) && f.type !== "application/pdf") { msg(f.name + " is not a PDF.", true); return; }
@@ -390,7 +425,7 @@ async function setSlot(k, f) {
   slotUI(k); msg("Reading " + f.name + "…");
   try {
     p.buf = await f.arrayBuffer();
-    const lib = await loadPdfjs(), doc = await lib.getDocument({ data: new Uint8Array(p.buf.slice(0)), isEvalSupported: false }).promise;
+    const doc = await openDoc(await loadPdfjs(), p.buf);
     try { p.pages = doc.numPages; p.labels = await doc.getPageLabels().catch(() => null); } finally { doc.destroy(); }
     if (picked[k] !== p) return;                         // replaced while it was being read
     const o = picked[k === "before" ? "after" : "before"];
@@ -424,11 +459,28 @@ async function runCompare(pa, pb, dpi, say, fail) {
     session = { before: pa, after: pb, dpi };
     show(r.data, r.layers); closePick();
   } catch (err) { fail(err.message || String(err)); console.error(err); }
-  finally { btns.forEach(b => b.disabled = false); $("#go").disabled = !ready(); }
+  finally { btns.forEach(b => b.disabled = false); pickButtons(); pageNav(); }
 }
 // Step both PDFs of the last compare a page on: a sheet set walked one sheet at a time.
+// The set pair on show, if the sheet was opened from the set summary: then ◀ ▶ follow the
+// set's pairing (by label, when the PDFs have labels) instead of the page numbers.
+function setPair() {
+  if (!SET || SET.cur == null || !D || !D.pages) return -1;
+  const p = SET.pairs[SET.cur];
+  return p && p.a === D.pages[0] && p.b === D.pages[1] ? SET.cur : -1;
+}
+const matched = p => p.a && p.b;
 function pageNav() {
-  const s = session, on = !!(s && D.pages && (s.before.pages > 1 || s.after.pages > 1));
+  $("#setbtn").hidden = !SET;
+  const s = session, k = setPair();
+  if (k >= 0) {
+    const all = SET.pairs.filter(matched), at = all.indexOf(SET.pairs[k]);
+    $("#pagenav").hidden = false;
+    $("#pgtxt").textContent = ` sheet ${at + 1} of ${all.length} `;
+    $("#pgprev").disabled = at <= 0; $("#pgnext").disabled = at >= all.length - 1;
+    return;
+  }
+  const on = !!(s && D && D.pages && (s.before.pages > 1 || s.after.pages > 1));
   $("#pagenav").hidden = !on;
   if (!on) return;
   const [a, b] = D.pages;
@@ -437,6 +489,11 @@ function pageNav() {
   $("#pgnext").disabled = a >= s.before.pages && b >= s.after.pages;
 }
 function stepPage(d) {
+  const k = setPair();
+  if (k >= 0) {
+    for (let j = k + d; j >= 0 && j < SET.pairs.length; j += d) if (matched(SET.pairs[j])) { openPair(j); return; }
+    return;
+  }
   const s = session, [a, b] = D.pages;
   const pa = { ...s.before, page: Math.min(Math.max(a + d, 1), s.before.pages) };
   const pb = { ...s.after, page: Math.min(Math.max(b + d, 1), s.after.pages) };
@@ -471,11 +528,15 @@ async function loadPdfjs() {
 }
 const tick = () => new Promise(r => setTimeout(r, 0));
 
-async function rasterize(lib, buf, pageNo, dpi) {
-  // A copy: pdf.js may take over the buffer it is given, and the picked file is used again.
-  const doc = await lib.getDocument({ data: new Uint8Array(buf.slice(0)), isEvalSupported: false }).promise;
+// A copy: pdf.js may take over the buffer it is given, and the picked file is used again.
+// disableFontFace: pdf.js draws every glyph as a path itself instead of handing fonts to the
+// browser. With browser fonts, the same page rendered twice in one session came out
+// differently (arrowheads on the 18-2047 set's SD1.1 sheet: 3 "changes" against itself).
+const openDoc = (lib, buf) => lib.getDocument({ data: new Uint8Array(buf.slice(0)), isEvalSupported: false, disableFontFace: true }).promise;
+
+async function rasterize(doc, pageNo, dpi) {
+  const page = await doc.getPage(pageNo), size = page.getViewport({ scale: 1 });
   try {
-    const page = await doc.getPage(pageNo), size = page.getViewport({ scale: 1 });
     const vp = page.getViewport({ scale: dpi / 72 });
     const w = Math.round(vp.width), h = Math.round(vp.height);
     if (w > 16000 || h > 16000 || w * h > 1.2e8) throw new Error(`At ${dpi} dpi this sheet is ${w}×${h} px, more than a browser canvas holds. Pick a lower resolution.`);
@@ -486,7 +547,7 @@ async function rasterize(lib, buf, pageNo, dpi) {
     const px = ctx.getImageData(0, 0, w, h).data, g = new Uint8Array(w * h);
     for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (px[j] * 299 + px[j + 1] * 587 + px[j + 2] * 114 + 500) / 1000 | 0;
     return { canvas: cv, gray: g, w, h, in: [size.width / 72, size.height / 72] };
-  } finally { doc.destroy(); }
+  } finally { page.cleanup(); }
 }
 
 function crop(r, w, h) {
@@ -549,16 +610,23 @@ function sameBytes(a, b) {
   return true;
 }
 
-// pa, pb: picked files, { file, buf, pages, labels, page }.
-async function comparePdfs(pa, pb, dpi, say) {
+// pa, pb: picked files, { file, buf, pages, labels, page }. docs: the two PDFs already open
+// (a set compare opens each once); otherwise they are opened here and closed after.
+async function comparePdfs(pa, pb, dpi, say, docs) {
+  say("Loading the PDF reader…"); const lib = await loadPdfjs();
+  const own = !docs;
+  if (own) docs = { a: await openDoc(lib, pa.buf), b: await openDoc(lib, pb.buf) };
+  try { return await compareOpen(pa, pb, dpi, say, docs); }
+  finally { if (own) { docs.a.destroy(); docs.b.destroy(); } }
+}
+async function compareOpen(pa, pb, dpi, say, docs) {
   const fa = pa.file, fb = pb.file, multi = pa.pages > 1 || pb.pages > 1;
   const nm = p => p.file.name + (multi ? ` p. ${p.page}` : "");
-  say("Loading the PDF reader…"); const lib = await loadPdfjs();
   const identical = pa.page === pb.page && sameBytes(pa.buf, pb.buf);
   say(`Rendering ${nm(pa)} at ${dpi} dpi…`); await tick();
-  const A = await rasterize(lib, pa.buf, pa.page, dpi);
+  const A = await rasterize(docs.a, pa.page, dpi);
   say(`Rendering ${nm(pb)} at ${dpi} dpi…`); await tick();
-  const B = await rasterize(lib, pb.buf, pb.page, dpi);
+  const B = await rasterize(docs.b, pb.page, dpi);
   if (Math.abs(A.in[0] - B.in[0]) > SIZE_TOL || Math.abs(A.in[1] - B.in[1]) > SIZE_TOL)
     throw new Error(`The two pages are on different paper (${A.in.map(v => v.toFixed(2)).join("×")} in vs ${B.in.map(v => v.toFixed(2)).join("×")} in), `
       + "so a pixel compare would call everything a change. Compare renders of the same layout.");
@@ -631,13 +699,14 @@ function tagText(ctx, t, x, y, fs, bg, fg = "#fff") {
   ctx.fillStyle = fg; ctx.fillText(t, x + pad, y + fs * 0.12);
 }
 // Region boxes and numbers drawn onto ctx, for a sheet window (sx, sy, sw) scaled by k.
-function drawBoxes(ctx, sx, sy, k, fs, only) {
-  const m = D.dpi * 0.06, lw = Math.max(2, Math.round(fs / 10));
-  D.regions.forEach(([x0, y0, x1, y1], i) => {
+// Defaults to the sheet on show; the set summary passes its own regions, dpi and colours.
+function drawBoxes(ctx, sx, sy, k, fs, only, regions = D.regions, dpi = D.dpi, color = boxColor) {
+  const m = dpi * 0.06, lw = Math.max(2, Math.round(fs / 10));
+  regions.forEach(([x0, y0, x1, y1], i) => {
     if (only !== undefined && only !== i) return;
     const bx = (x0 - m - sx) * k, by = (y0 - m - sy) * k, bw = (x1 - x0 + 2 * m) * k, bh = (y1 - y0 + 2 * m) * k;
-    ctx.lineWidth = lw; ctx.strokeStyle = boxColor(i); ctx.strokeRect(bx, by, bw, bh);
-    const th = fs * 1.25; tagText(ctx, String(i + 1), bx, by - th >= 0 ? by - th : by, fs, boxColor(i));
+    ctx.lineWidth = lw; ctx.strokeStyle = color(i); ctx.strokeRect(bx, by, bw, bh);
+    const th = fs * 1.25; tagText(ctx, String(i + 1), bx, by - th >= 0 ? by - th : by, fs, color(i));
   });
 }
 function legend(ctx, x, y, fs, lines) {
@@ -812,58 +881,250 @@ function gif(frames, w, h) {
   return new Uint8Array(b);
 }
 
-// ---- PDF: page 1 the annotated sheet (JPEG) at sheet size; then letter pages listing the changes.
-function pdfFile(jpg) {
-  const parts = [], offs = [];
-  let len = 0;
-  // WinAnsiEncoding: Latin-1 plus the typographic marks Windows keeps in 0x80-0x9F.
-  const WIN = { 0x2013: 0x96, 0x2014: 0x97, 0x2018: 0x91, 0x2019: 0x92, 0x201C: 0x93, 0x201D: 0x94, 0x2022: 0x95, 0x2026: 0x85, 0x20AC: 0x80 };
-  const latin = s => { const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a[i] = c < 256 ? c : WIN[c] || 63; } return a; };
-  const push = x => { const a = typeof x === "string" ? latin(x) : x; parts.push(a); len += a.length; };
-  const esc = s => String(s).replace(/[\\()]/g, m => "\\" + m).replace(/[\r\n\t]+/g, " ");
-  const objs = [];                                    // [n, body (string or [string, bytes, string])]
+// ---- PDF: a small writer. Helvetica text (WinAnsi) and JPEG images, nothing else.
+// WinAnsiEncoding: Latin-1 plus the typographic marks Windows keeps in 0x80-0x9F.
+const WIN = { 0x2013: 0x96, 0x2014: 0x97, 0x2018: 0x91, 0x2019: 0x92, 0x201C: 0x93, 0x201D: 0x94, 0x2022: 0x95, 0x2026: 0x85, 0x20AC: 0x80 };
+const latin = s => { const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a[i] = c < 256 ? c : WIN[c] || 63; } return a; };
+const pdfEsc = s => String(s).replace(/→/g, "->").replace(/[\\()]/g, m => "\\" + m).replace(/[\r\n\t]+/g, " ");
+// Text at (x, y), in points from the bottom-left; F1 = Helvetica, F2 = Helvetica-Bold.
+const pdfText = (x, y, s, f = "F1", z = 10) => `BT /${f} ${z} Tf 1 0 0 1 ${x} ${y} Tm (${pdfEsc(s)}) Tj ET\n`;
+function pdfDoc() {
+  const objs = [], kids = [], ims = [];
   const add = body => { objs.push(body); return objs.length; };
-  const sw = W / D.dpi * 72, sh = H / D.dpi * 72;
   const fR = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
   const fB = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
-  const im = add([`<< /Type /XObject /Subtype /Image /Width ${W} /Height ${H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`, jpg, "\nendstream"]);
-  const pagesN = add(null), kids = [];
-  const page = (w, h, content) => {
-    const c = add(`<< /Length ${latin(content).length} >>\nstream\n${content}\nendstream`);
-    kids.push(add(`<< /Type /Page /Parent ${pagesN} 0 R /MediaBox [0 0 ${w.toFixed(2)} ${h.toFixed(2)}] /Resources << /XObject << /Im0 ${im} 0 R >> /Font << /F1 ${fR} 0 R /F2 ${fB} 0 R >> >> /Contents ${c} 0 R >>`));
+  const pagesN = add(null);
+  return {
+    // A JPEG (bytes) as an image XObject; returns its name for a content stream: "/Im7 Do".
+    image(jpg, w, h) {
+      const n = add([`<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`, jpg, "\nendstream"]);
+      ims.push(n); return "/Im" + n;
+    },
+    page(w, h, content) {
+      const c = add(`<< /Length ${latin(content).length} >>\nstream\n${content}\nendstream`);
+      const xo = ims.filter(n => content.includes(`/Im${n} `)).map(n => `/Im${n} ${n} 0 R`).join(" ");
+      kids.push(add(`<< /Type /Page /Parent ${pagesN} 0 R /MediaBox [0 0 ${w.toFixed(2)} ${h.toFixed(2)}] /Resources << /XObject << ${xo} >> /Font << /F1 ${fR} 0 R /F2 ${fB} 0 R >> >> /Contents ${c} 0 R >>`));
+    },
+    bytes() {
+      objs[pagesN - 1] = `<< /Type /Pages /Kids [${kids.map(k => k + " 0 R").join(" ")}] /Count ${kids.length} >>`;
+      const cat = add(`<< /Type /Catalog /Pages ${pagesN} 0 R >>`);
+      const parts = [], offs = [];
+      let len = 0;
+      const push = x => { const a = typeof x === "string" ? latin(x) : x; parts.push(a); len += a.length; };
+      push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+      objs.forEach((body, i) => {
+        offs[i] = len; push(`${i + 1} 0 obj\n`);
+        if (Array.isArray(body)) body.forEach(push); else push(body);
+        push("\nendobj\n");
+      });
+      const x = len;
+      push(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.map(o => String(o).padStart(10, "0") + " 00000 n \n").join(""));
+      push(`trailer\n<< /Size ${objs.length + 1} /Root ${cat} 0 R >>\nstartxref\n${x}\n%%EOF\n`);
+      const out = new Uint8Array(len); let o = 0; for (const a of parts) { out.set(a, o); o += a.length; }
+      return out;
+    },
   };
-  page(sw, sh, `q ${sw.toFixed(2)} 0 0 ${sh.toFixed(2)} 0 0 cm /Im0 Do Q`);
-  // The change list: letter landscape, 10 pt.
-  const PW = 792, PH = 612, cols = [36, 66, 126, 330, 400, 470], rows = reviewRows(), per = 36;
-  const t = (x, y, s, f = "F1", z = 10) => `BT /${f} ${z} Tf 1 0 0 1 ${x} ${y} Tm (${esc(s)}) Tj ET\n`;
-  for (let p0 = 0; p0 < Math.max(rows.length, 1); p0 += per) {
-    let c = t(36, 570, D.title, "F2", 14) + t(36, 552, `${D.verdict || ""}   ·   ${today()}`);
-    if (D.names) c += t(36, 538, `before: ${D.names[0]}    after: ${D.names[1]}`, "F1", 9);
-    let y = 510;
-    ["#", "kind", "where: x0, y0 – x1, y1 (in from bottom-left)", "size (in)", "status", "note"].forEach((h, k) => c += t(cols[k], y, h, "F2", 9));
+}
+// The change-list table for one sheet, as content streams for letter-landscape pages.
+// head: lines above the table; img: optional { name, w, h } drawn above it (the set report).
+function changePages(title, head, rows, img) {
+  const cols = [36, 66, 126, 330, 400, 470], pages = [];
+  // With a picture, page 1 gives it most of the page and holds 11 rows; the rest run on.
+  const first = img ? 11 : 36, per = 36;
+  for (let p0 = 0; p0 < Math.max(rows.length, 1); p0 += p0 ? per : first) {
+    const n = p0 ? per : first, pic = img && p0 === 0;
+    let c = pdfText(36, 570, title, "F2", 14);
+    head.forEach((s, k) => c += pdfText(36, 552 - k * 14, s, "F1", k ? 9 : 10));
+    if (pic) {
+      const bw = 720, bh = 320, k = Math.min(bw / img.w, bh / img.h), dw = img.w * k, dh = img.h * k;
+      c += `q 0.6 G 0.5 w ${(36 + (bw - dw) / 2).toFixed(2)} ${(212 + (bh - dh) / 2).toFixed(2)} ${dw.toFixed(2)} ${dh.toFixed(2)} re S Q\n`;
+      c += `q ${dw.toFixed(2)} 0 0 ${dh.toFixed(2)} ${(36 + (bw - dw) / 2).toFixed(2)} ${(212 + (bh - dh) / 2).toFixed(2)} cm ${img.name} Do Q\n`;
+    }
+    let y = pic ? 196 : 510;
+    ["#", "kind", "where: x0, y0 – x1, y1 (in from bottom-left)", "size (in)", "status", "note"].forEach((h, k) => c += pdfText(cols[k], y, h, "F2", 9));
     y -= 16;
-    rows.slice(p0, p0 + per).forEach(r => {
+    rows.slice(p0, p0 + n).forEach(r => {
       [String(r.n), r.kind, `${r.x0.toFixed(2)}, ${r.y0.toFixed(2)} – ${r.x1.toFixed(2)}, ${r.y1.toFixed(2)}`,
-       `${(r.x1 - r.x0).toFixed(1)} × ${(r.y1 - r.y0).toFixed(1)}`, r.status, r.note.slice(0, 60)].forEach((s, k) => c += t(cols[k], y, s));
+       `${(r.x1 - r.x0).toFixed(1)} × ${(r.y1 - r.y0).toFixed(1)}`, r.status, r.note.slice(0, 60)].forEach((s, k) => c += pdfText(cols[k], y, s));
       y -= 13;
     });
-    if (!rows.length) c += t(36, y, "No changes.");
-    page(PW, PH, c);
+    if (!rows.length) c += pdfText(36, y, "No changes.");
+    pages.push(c);
   }
-  objs[pagesN - 1] = `<< /Type /Pages /Kids [${kids.map(k => k + " 0 R").join(" ")}] /Count ${kids.length} >>`;
-  const cat = add(`<< /Type /Catalog /Pages ${pagesN} 0 R >>`);
-  push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
-  objs.forEach((body, i) => {
-    offs[i] = len; push(`${i + 1} 0 obj\n`);
-    if (Array.isArray(body)) body.forEach(push); else push(body);
-    push("\nendobj\n");
-  });
-  const x = len;
-  push(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.map(o => String(o).padStart(10, "0") + " 00000 n \n").join(""));
-  push(`trailer\n<< /Size ${objs.length + 1} /Root ${cat} 0 R >>\nstartxref\n${x}\n%%EOF\n`);
-  const out = new Uint8Array(len); let o = 0; for (const a of parts) { out.set(a, o); o += a.length; }
-  return out;
+  return pages;
 }
+// One sheet: page 1 the annotated sheet (JPEG) at sheet size; then letter pages listing the changes.
+function pdfFile(jpg) {
+  const doc = pdfDoc(), sw = W / D.dpi * 72, sh = H / D.dpi * 72, im = doc.image(jpg, W, H);
+  doc.page(sw, sh, `q ${sw.toFixed(2)} 0 0 ${sh.toFixed(2)} 0 0 cm ${im} Do Q`);
+  const head = [`${D.verdict || ""}   ·   ${today()}`].concat(D.names ? [`before: ${D.names[0]}    after: ${D.names[1]}`] : []);
+  changePages(D.title, head, reviewRows()).forEach(c => doc.page(792, 612, c));
+  return doc.bytes();
+}
+
+// ---------------------------------------------------------------- the whole set
+// SET: { pairs: [{ a, b, label, state, result, n, data, thumb, error }], by, dpi, before, after, stop, running, cur }
+// A pair's a / b are page numbers (null: the sheet is only in the other PDF).
+function pairPages(A, B) {
+  const la = A.labels, lb = B.labels, uniq = l => !!l && new Set(l).size === l.length;
+  // Paired by sheet label when both PDFs carry unique labels that mostly agree: an inserted
+  // or reordered sheet then still meets its partner. Otherwise in page order.
+  if (uniq(la) && uniq(lb) && lb.filter(x => la.includes(x)).length >= Math.min(la.length, lb.length) / 2) {
+    const pairs = lb.map((l, i) => ({ a: la.indexOf(l) + 1 || null, b: i + 1, label: l }));
+    la.forEach((l, i) => { if (!lb.includes(l)) pairs.push({ a: i + 1, b: null, label: l }); });
+    return { pairs, by: "sheet label" };
+  }
+  const pairs = [];
+  for (let i = 1; i <= Math.max(A.pages, B.pages); i++)
+    pairs.push({ a: i <= A.pages ? i : null, b: i <= B.pages ? i : null, label: (lb && lb[i - 1]) || (la && la[i - 1]) || "" });
+  return { pairs, by: "page order" };
+}
+// A small picture of a sheet for its card and the report: at most 1600 px wide, boxes on.
+async function thumb(cv, data) {
+  const k = Math.min(1, 1600 / cv.width), w = Math.max(1, Math.round(cv.width * k)), h = Math.max(1, Math.round(cv.height * k));
+  const t = frame(cv, 0, 0, cv.width, cv.height, w, h);
+  if (data) drawBoxes(t.getContext("2d"), 0, 0, k, Math.max(12, Math.round(w / 70)), undefined, data.regions, data.dpi, () => COL.box);
+  const blob = await toBlob(t, "image/jpeg", 0.85);
+  return { blob, url: URL.createObjectURL(blob), w, h };
+}
+const freeCanvases = layers => Object.values(layers).forEach(c => { c.width = c.height = 0; });
+function storedReview(data) {
+  try { return JSON.parse(localStorage.getItem(reviewKey(data)) || "null"); } catch (e) { return null; }
+}
+function reviewCounts(p) {
+  if (!p.data || !p.n) return null;
+  const r = storedReview(p.data) || [], ok = r.filter(x => x && x.s === "ok").length, fl = r.filter(x => x && x.s === "flag").length;
+  return { ok, flag: fl, todo: p.n - ok - fl };
+}
+const RESULT = {
+  changed: p => `${p.n} change${p.n === 1 ? "" : "s"}`, same: () => "no changes", zero: () => "0 regions, but that proves nothing",
+  only: p => p.a ? "only in before (sheet removed?)" : "only in after (sheet added?)", err: p => "error: " + p.error,
+  wait: p => p.state === "running" ? "comparing…" : "waiting",
+};
+const pairName = p => p.label || `page ${p.b || p.a}`;
+const pairPagesText = p => p.a && p.b ? (p.a === p.b ? `p. ${p.a}` : `before p. ${p.a} → after p. ${p.b}`) : `p. ${p.a || p.b}`;
+
+async function runSet(pa, pb, dpi) {
+  const { pairs, by } = pairPages(pa, pb);
+  pairs.forEach(p => { p.state = "wait"; p.result = "wait"; });
+  if (SET) SET.pairs.forEach(p => p.thumb && URL.revokeObjectURL(p.thumb.url));
+  SET = { pairs, by, dpi, before: pa, after: pb, stop: false, running: true, cur: null };
+  closePick(); showSet();
+  const lib = await loadPdfjs(), docs = { a: await openDoc(lib, pa.buf), b: await openDoc(lib, pb.buf) };
+  try {
+    for (let i = 0; i < pairs.length && !SET.stop; i++) {
+      const p = pairs[i];
+      p.state = "running"; renderSet(`comparing sheet ${i + 1} of ${pairs.length}…`); await tick();
+      try {
+        if (p.a && p.b) {
+          const r = await compareOpen({ ...pa, page: p.a }, { ...pb, page: p.b }, dpi, () => {}, docs);
+          p.data = r.data; p.n = r.data.regions.length;
+          p.result = p.n ? "changed" : r.data.flags.length ? "zero" : "same";
+          p.thumb = await thumb(r.layers.overlay, r.data);
+          freeCanvases(r.layers);
+        } else {
+          const one = await rasterize(p.a ? docs.a : docs.b, p.a || p.b, 40);
+          p.thumb = await thumb(one.canvas, null); one.canvas.width = one.canvas.height = 0;
+          p.result = "only";
+        }
+      } catch (e) { p.result = "err"; p.error = e.message || String(e); console.error(e); }
+      p.state = "done";
+    }
+  } finally {
+    docs.a.destroy(); docs.b.destroy();
+    SET.pairs.forEach(p => { if (p.state !== "done") { p.state = "done"; p.result = "err"; p.error = "stopped before this sheet"; } });
+    SET.running = false; renderSet();
+  }
+}
+function setCounts() {
+  const c = { changed: 0, same: 0, zero: 0, only: 0, err: 0, wait: 0 };
+  SET.pairs.forEach(p => c[p.result]++);
+  return c;
+}
+function renderSet(progress) {
+  if (!SET) return;
+  const c = setCounts(), n = SET.pairs.length;
+  $("#settitle").textContent = `${SET.before.file.name} → ${SET.after.file.name}`;
+  $("#setsum").textContent = `${n} sheet${n === 1 ? "" : "s"}, paired by ${SET.by}: ` +
+    [[c.changed, "changed"], [c.same, "no changes"], [c.zero, "proves nothing"], [c.only, "only in one PDF"], [c.err, "errors"]]
+      .filter(([v]) => v).map(([v, t]) => `${v} ${t}`).join(" · ") + (progress ? ` · ${progress}` : "");
+  $("#setstop").hidden = !SET.running;
+  $("#setcsv").disabled = $("#setpdf").disabled = SET.running;
+  const only = $("#setchanged").checked, grid = $("#setgrid");
+  grid.replaceChildren();
+  SET.pairs.forEach((p, i) => {
+    if (only && !["changed", "zero", "only", "err"].includes(p.result)) return;
+    const el = document.createElement("div"), go = p.state === "done" && p.a && p.b && p.result !== "err";
+    el.className = "card" + (go ? " go" : "");
+    el.innerHTML = `<div class="th"></div><div class="tx"><b></b><div class="pp"></div><div class="res"></div><div class="rv"></div></div>`;
+    const th = el.querySelector(".th");
+    if (p.thumb) th.style.backgroundImage = `url(${p.thumb.url})`; else th.classList.add("none");
+    el.querySelector("b").textContent = pairName(p);
+    el.querySelector(".pp").textContent = pairPagesText(p);
+    const res = el.querySelector(".res"); res.className = "res " + p.result; res.textContent = RESULT[p.result](p);
+    const rc = reviewCounts(p);
+    if (rc) el.querySelector(".rv").textContent = `${rc.ok} OK · ${rc.flag} flagged · ${rc.todo} to review`;
+    if (go) el.onclick = () => openPair(i);
+    grid.append(el);
+  });
+}
+function showSet() { const s = $("#set"); s.hidden = false; s.style.top = barH() + "px"; $("#setbtn").hidden = false; renderSet(); }
+function hideSet() { $("#set").hidden = true; }
+function openPair(i) {
+  if (SET.running) { $("#setsum").textContent += " · open a sheet once the set has finished, or Stop"; return; }
+  const p = SET.pairs[i];
+  SET.cur = i; hideSet();
+  runCompare({ ...SET.before, page: p.a }, { ...SET.after, page: p.b }, SET.dpi,
+             t => { state.className = ""; state.textContent = t; }, t => { state.className = "err"; state.textContent = t; });
+}
+$("#goall").onclick = () => runSet(picked.before, picked.after, +$("#dpi").value);
+$("#setbtn").onclick = () => $("#set").hidden ? showSet() : hideSet();
+$("#setclose").onclick = () => { if (D) hideSet(); else { hideSet(); openPick(); } };
+$("#setstop").onclick = () => { SET.stop = true; };
+$("#setchanged").onchange = () => renderSet();
+$("#setcsv").onclick = () => {
+  const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+  const rows = [["sheet", "before_page", "after_page", "result", "changes", "ok", "flagged", "to_review", "verdict", "flags"]];
+  SET.pairs.forEach(p => {
+    const rc = reviewCounts(p) || { ok: "", flag: "", todo: "" };
+    rows.push([pairName(p), p.a || "", p.b || "", RESULT[p.result](p), p.n || 0, rc.ok, rc.flag, rc.todo,
+               p.data ? p.data.verdict : "", p.data ? p.data.flags.concat(p.data.notes).join(" | ") : ""]);
+  });
+  download(new Blob([String.fromCharCode(0xFEFF) + rows.map(r => r.map(q).join(",")).join("\r\n") + "\r\n"], { type: "text/csv" }),
+           safe(SET.after.file.name.replace(/\.pdf$/i, "")) + " - set summary.csv");
+};
+$("#setpdf").onclick = async () => {
+  const btn = $("#setpdf"); btn.disabled = true;
+  try {
+    const doc = pdfDoc(), c = setCounts(), title = `${SET.before.file.name} → ${SET.after.file.name}`;
+    // Page 1 (and on): every sheet and its result.
+    const per = 34, cols = [36, 250, 380, 600];
+    for (let p0 = 0; p0 < SET.pairs.length; p0 += per) {
+      let s = pdfText(36, 570, title, "F2", 14) + pdfText(36, 552, `${SET.pairs.length} sheets, paired by ${SET.by}: ${c.changed} changed, ${c.same} no changes, ${c.zero + c.only + c.err} other   ·   ${today()}`);
+      let y = 520;
+      ["sheet", "pages", "result", "review"].forEach((h, k) => s += pdfText(cols[k], y, h, "F2", 9));
+      y -= 16;
+      SET.pairs.slice(p0, p0 + per).forEach(p => {
+        const rc = reviewCounts(p);
+        [pairName(p).slice(0, 40), pairPagesText(p), RESULT[p.result](p).slice(0, 44), rc ? `${rc.ok} OK, ${rc.flag} flagged, ${rc.todo} to review` : ""]
+          .forEach((t, k) => s += pdfText(cols[k], y, t));
+        y -= 14;
+      });
+      doc.page(792, 612, s);
+    }
+    // Then a page (or more) per changed sheet: its picture and its changes.
+    for (const p of SET.pairs.filter(p => p.result === "changed")) {
+      const name = doc.image(new Uint8Array(await p.thumb.blob.arrayBuffer()), p.thumb.w, p.thumb.h);
+      const rev = storedReview(p.data) || [], h = p.data.h, dpi = p.data.dpi;
+      const rows = p.data.regions.map((r, i) => ({ n: i + 1, kind: p.data.kinds[i], x0: r[0] / dpi, y0: (h - r[3]) / dpi, x1: r[2] / dpi, y1: (h - r[1]) / dpi,
+        status: { ok: "OK", flag: "FLAGGED" }[rev[i] && rev[i].s] || "", note: (rev[i] && rev[i].note) || "" }));
+      changePages(`${pairName(p)}  (${pairPagesText(p)})`, [p.data.verdict], rows, { name, w: p.thumb.w, h: p.thumb.h })
+        .forEach(s => doc.page(792, 612, s));
+    }
+    download(new Blob([doc.bytes()], { type: "application/pdf" }), safe(SET.after.file.name.replace(/\.pdf$/i, "")) + " - set report.pdf");
+  } catch (e) { console.error(e); $("#setsum").textContent += " · report failed: " + (e.message || e); }
+  finally { btn.disabled = false; }
+};
 
 $("#nopdfjs").hidden = !!PDFJS_SRC;
 if (D) show(D); else { build(); openPick(); }

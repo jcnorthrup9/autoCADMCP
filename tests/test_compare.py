@@ -435,3 +435,13 @@ def test_the_viewer_never_starts_a_web_worker():
     html = files("cadkit").joinpath(compare.TEMPLATE).read_text(encoding="utf-8")
     assert "new Worker(" not in html and "workerPort" not in html
     assert "globalThis.pdfjsWorker" in html
+
+
+def test_the_viewer_draws_glyphs_itself_so_a_sheet_compares_clean_against_itself():
+    """With browser fonts (FontFace), pdf.js rendered one sheet of a real set differently the
+    second time in a session: 3 regions comparing a page with itself. Glyphs as paths: 0."""
+    from importlib.resources import files
+
+    html = files("cadkit").joinpath(compare.TEMPLATE).read_text(encoding="utf-8")
+    opens = [ln for ln in html.splitlines() if "getDocument(" in ln and "const " in ln]
+    assert opens and all("disableFontFace: true" in ln for ln in opens)
