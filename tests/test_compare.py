@@ -402,8 +402,9 @@ def test_the_viewer_carries_pdfjs_so_picking_pdfs_works_offline(tmp_path):
     src = _literal(html, "const PDFJS_SRC = ", ";\nlet pdfjs")
     assert src == compare.pdfjs_source()            # byte-for-byte, after the escaping
     assert html.count("</script>") == 1 and "<!--" not in html
-    data = _literal(html, "let D = ", ";\nconst $")
+    data = _literal(html, "let D = ", ";\n")
     assert data["verdict"] == "1 CHANGED REGION(S)" and data["names"] == ["a.pdf", "b.pdf"]
+    assert data["kinds"] == ["added"]
 
 
 def test_the_standalone_viewer_opens_at_the_picker_with_pdfjs(tmp_path):

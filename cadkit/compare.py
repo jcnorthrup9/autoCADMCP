@@ -253,7 +253,7 @@ def _page(data) -> str:
 
 
 def viewer(path: str, title: str, dpi: int, a, b, overlay, boxes: list[tuple], *,
-           verdict: str = "", flags=(), names=None) -> str:
+           verdict: str = "", flags=(), names=None, kinds=None) -> str:
     """The self-contained HTML viewer: overlay / swipe / blink / side by side.
 
     The page can also open two other PDFs itself (Open PDFs...) and run the same compare in
@@ -265,6 +265,8 @@ def viewer(path: str, title: str, dpi: int, a, b, overlay, boxes: list[tuple], *
     data = {"title": title, "dpi": dpi, "w": int(a.shape[1]), "h": int(a.shape[0]),
             "regions": [[int(v) for v in bx] for bx in boxes],
             "verdict": verdict, "flags": list(flags), "names": list(names) if names else None,
+            #: added / removed / changed, one per region: the review panel lists them.
+            "kinds": list(kinds) if kinds else None,
             "before": _png_b64(Image.fromarray(a, "L")),
             "after": _png_b64(Image.fromarray(b, "L")), "overlay": _png_b64(overlay)}
     with open(path, "w", encoding="utf-8") as fh:
@@ -371,7 +373,8 @@ def compare(before: str, after: str, out_dir: str, *, paper_window=None, dpi: in
         out["html"] = viewer(os.path.join(out_dir, unique_name(f"{stem}_compare", "html")),
                              title or os.path.basename(after), dpi, a, b, full, boxes,
                              verdict=out["verdict"], flags=flags,
-                             names=(os.path.basename(before), os.path.basename(after)))
+                             names=(os.path.basename(before), os.path.basename(after)),
+                             kinds=[r["kind"] for r in out["regions"]])
     if attach:
         #: A whole sheet at 200 dpi goes to the model at ~1400 px: a one-pixel red line would
         #: average away to a faint tint. So the changes are thickened by the downscale factor

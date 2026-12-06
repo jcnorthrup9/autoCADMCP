@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <title>Sheet compare</title>
 <style>
-  :root { --bar: #1f2328; --ink: #e6e6e6; --acc: #f08c00; --warn: #ffcf5c; }
+  :root { --bar: #1f2328; --ink: #e6e6e6; --acc: #f08c00; --warn: #ffcf5c; --ok: #1a9b3c; --flag: #c0188c; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   html, body { margin: 0; height: 100%; font: 13px/1.3 system-ui, Segoe UI, sans-serif; background: #8a8f96; }
-  #bar { position: fixed; inset: 0 0 auto 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center;
+  #bar { position: fixed; inset: 0 0 auto 0; z-index: 7; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center;
          padding: 7px 12px; background: var(--bar); color: var(--ink); }
   #bar b { font-weight: 600; }
   #verdict { color: #9fd49f; font-weight: 600; }
@@ -19,6 +19,8 @@
   button.on, button.go { background: var(--acc); border-color: var(--acc); color: #111; }
   button:disabled { opacity: .45; cursor: default; }
   #regs button { min-width: 26px; padding: 3px 5px; }
+  #regs button.ok { box-shadow: inset 0 -3px 0 var(--ok); }
+  #regs button.flag { box-shadow: inset 0 -3px 0 var(--flag); }
   #legend span { display: inline-block; width: 11px; height: 11px; margin: 0 4px -1px 8px; border-radius: 2px; }
   #view { position: fixed; inset: 0; overflow: hidden; cursor: grab; }
   #view.drag { cursor: grabbing; }
@@ -29,30 +31,57 @@
   svg.boxes { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
   svg.boxes rect { fill: none; stroke: var(--acc); }
   svg.boxes text { fill: var(--acc); font-weight: 700; }
+  svg.boxes .ok rect { stroke: var(--ok); }   svg.boxes .ok text { fill: var(--ok); }
+  svg.boxes .flag rect { stroke: var(--flag); } svg.boxes .flag text { fill: var(--flag); }
   #swipeline { position: absolute; top: 0; width: 0; border-left: 2px solid var(--acc); pointer-events: none; }
   #state { position: fixed; right: 12px; bottom: 10px; z-index: 5; background: #000a; color: #fff; padding: 4px 10px; border-radius: 4px; font-weight: 600; }
-  #help { color: #aab; }
+  /* menus */
+  .menu { position: relative; }
+  .menu > div { position: absolute; top: calc(100% + 4px); left: 0; z-index: 20; min-width: 270px; background: var(--bar);
+                border: 1px solid #4a5158; border-radius: 6px; padding: 4px; box-shadow: 0 8px 30px #0008; }
+  .menu > div button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 6px 10px; }
+  .menu > div button:hover:not(:disabled) { background: #33393f; }
+  .menu > div small { color: #8a919a; display: block; }
+  /* the review panel */
+  #rev { position: fixed; right: 0; bottom: 0; width: 340px; z-index: 6; background: var(--bar); color: var(--ink);
+         border-left: 1px solid #4a5158; display: flex; flex-direction: column; }
+  #rev header { padding: 10px 12px; border-bottom: 1px solid #33393f; }
+  #rev header b { font-size: 14px; }
+  #revsum { color: #aab; margin-top: 3px; }
+  #revlist { overflow: auto; flex: 1; padding: 6px; }
+  .ri { border: 1px solid #33393f; border-radius: 6px; padding: 7px 8px; margin-bottom: 6px; cursor: pointer; }
+  .ri.cur { border-color: var(--acc); }
+  .ri.ok { border-left: 4px solid var(--ok); } .ri.flag { border-left: 4px solid var(--flag); }
+  .ri .hd { display: flex; gap: 6px; align-items: center; }
+  .ri .hd .k { color: #aab; flex: 1; }
+  .ri .hd button { padding: 1px 7px; }
+  .ri .hd button.ok.on { background: var(--ok); border-color: var(--ok); color: #fff; }
+  .ri .hd button.flag.on { background: var(--flag); border-color: var(--flag); color: #fff; }
+  .ri input { width: 100%; margin-top: 6px; font: inherit; color: var(--ink); background: #14171a; border: 1px solid #33393f; border-radius: 4px; padding: 3px 6px; }
+  #rev footer { padding: 8px 12px; color: #8a919a; border-top: 1px solid #33393f; }
   /* the PDF picker */
-  #pick { position: fixed; z-index: 10; left: 50%; top: 90px; transform: translateX(-50%); width: min(620px, 94vw);
+  #pick { position: fixed; z-index: 10; left: 50%; top: 90px; transform: translateX(-50%); width: min(660px, 94vw);
           background: var(--bar); color: var(--ink); border: 1px solid #4a5158; border-radius: 8px; padding: 16px 18px;
           box-shadow: 0 8px 40px #0008; }
   #pick h2 { margin: 0 0 12px; font-size: 16px; }
-  .slot { display: grid; grid-template-columns: 56px auto 1fr; gap: 10px; align-items: center; padding: 10px;
+  .slot { display: grid; grid-template-columns: 56px auto 1fr auto; gap: 10px; align-items: center; padding: 10px;
           margin-bottom: 8px; border: 2px dashed #4a5158; border-radius: 6px; }
   .slot.over { border-color: var(--acc); background: #f08c0018; }
   .slot b { font-size: 14px; }
   .slot .fn { color: #aab; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .slot .fn.set { color: var(--ink); }
+  .slot .pg { white-space: nowrap; }
   #pick .row { display: flex; gap: 10px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
-  #pick select { font: inherit; background: #33393f; color: var(--ink); border: 1px solid #4a5158; border-radius: 4px; padding: 2px 4px; }
+  select { font: inherit; background: #33393f; color: var(--ink); border: 1px solid #4a5158; border-radius: 4px; padding: 2px 4px; max-width: 260px; }
   #pickmsg { margin-top: 10px; min-height: 1.3em; }
-  #pickmsg.err { color: #ff8a80; }
+  #pickmsg.err, #state.err { color: #ff8a80; }
   #pick small { display: block; margin-top: 10px; color: #8a919a; }
 </style>
 </head>
 <body>
 <div id="bar">
   <button id="open" title="Pick a before and an after PDF to compare (O)">Open PDFs…</button>
+  <div class="grp" id="pagenav" hidden><button id="pgprev" title="Previous page of both PDFs">◀</button><span id="pgtxt"></span><button id="pgnext" title="Next page of both PDFs">▶</button></div>
   <b id="ttl"></b>
   <span id="verdict"></span>
   <div class="grp" id="modes">
@@ -62,55 +91,86 @@
   <div class="grp" id="swipectl" hidden>before <input id="swipe" type="range" min="0" max="1000" value="500"> after</div>
   <div class="grp"><button id="fit">Fit</button><label><input type="checkbox" id="showboxes" checked> boxes</label></div>
   <div class="grp" id="regs"></div>
+  <div class="grp">
+    <button id="revbtn" title="Review each change: OK, flag, note (V)">Review</button>
+    <div class="menu"><button id="expbtn">Export ▾</button>
+      <div id="expmenu" hidden>
+        <button data-x="html">Viewer, with the review (.html)<small>One file: open it anywhere, send it on</small></button>
+        <button data-x="png">Overlay with numbered changes (.png)<small>Whole sheet, full resolution</small></button>
+        <button data-x="pdf">Overlay for print (.pdf)<small>Sheet size, plus a change-list page</small></button>
+        <button data-x="blink">Blink GIF of this view (.gif)<small>Before ↔ after of what is on screen</small></button>
+        <button data-x="tour">Tour GIF of every change (.gif)<small>Each change: overlay, before, after</small></button>
+        <button data-x="csv">Change list (.csv)<small>Location, kind, status, note</small></button>
+      </div>
+    </div>
+  </div>
   <div id="legend"><span style="background:#d71919"></span>removed <span style="background:#005feb"></span>added <span style="background:#aaa"></span>unchanged</div>
-  <div id="help">wheel = zoom · drag = pan · space = flip (blink) · ←/→ or 1–9 = change · R/0 = fit · O = open</div>
+  <button id="help" title="wheel = zoom · drag = pan · space = flip (blink) · ←/→ or 1–9 = change · R/0 = fit · O = open · V = review · K = OK + next · F = flag + next · U = clear">?</button>
   <div id="flags" hidden></div>
 </div>
 <div id="view"><div id="world"></div></div>
 <div id="state"></div>
 
+<aside id="rev" hidden>
+  <header><b>Review</b><div id="revsum"></div></header>
+  <div id="revlist"></div>
+  <footer>K = OK and next · F = flag and next · U = clear. Saved in this browser, and in Export ▸ Viewer.</footer>
+</aside>
+
 <div id="pick" hidden>
   <h2>Compare two PDFs</h2>
   <div class="slot" data-k="before"><b>Before</b><button class="choose">Choose PDF…</button><span class="fn">or drop a PDF here</span>
-    <input type="file" accept="application/pdf,.pdf" hidden></div>
+    <span class="pg"></span><input type="file" accept="application/pdf,.pdf" hidden></div>
   <div class="slot" data-k="after"><b>After</b><button class="choose">Choose PDF…</button><span class="fn">or drop a PDF here</span>
-    <input type="file" accept="application/pdf,.pdf" hidden></div>
+    <span class="pg"></span><input type="file" accept="application/pdf,.pdf" hidden></div>
   <div class="row">
     <button id="swap" title="Swap before and after">⇅ Swap</button>
+    <label id="linkrow" hidden><input type="checkbox" id="linkpg" checked> same page in both</label>
     <label>Resolution <select id="dpi"><option>100</option><option>150</option><option selected>200</option><option>300</option></select> dpi</label>
     <span style="flex:1"></span>
     <button id="cancel">Cancel</button>
     <button id="go" class="go" disabled>Compare</button>
   </div>
   <div id="pickmsg"></div>
-  <small id="pickinfo">Page 1 of each file is compared, as cad_compare does. The PDFs are read in this browser and never uploaded;
-    the PDF reader (pdf.js) is built into this file, so no connection is needed.
+  <small id="pickinfo">A sheet set? Pick the page in each file; after a compare, ◀ ▶ in the toolbar steps through the set.
+    The PDFs are read in this browser and never uploaded; the PDF reader (pdf.js) is built into this file, so no connection is needed.
     <span id="nopdfjs" hidden>(Not in this copy: it is the bare template, so pdf.js is fetched from jsDelivr once.)</span>
     Counts can differ by a speck or two from cad_compare, which rasterizes with MuPDF.</small>
 </div>
 <script>
 let D = /*DATA*/null;
+// The page as it was served, kept so Export > Viewer can write it out again with new data.
+const PRISTINE = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
 const $ = s => document.querySelector(s);
 const view = $("#view"), world = $("#world"), state = $("#state");
-let W = 0, H = 0, GAP = 0, IM = null;
+let W = 0, H = 0, GAP = 0, IM = null, REV = [], session = null;
 let mode = "overlay", tf = { s: 1, x: 0, y: 0 }, blinkT = null, showAfter = true, cur = -1;
 
 // The same numbers as cadkit/compare.py, so a browser compare means what cad_compare means.
 const CELL_IN = 0.08, GROW = 3, DIFF = 60, MIN_PX = 12, BLANK_INK_PCT = 0.05, SIZE_TOL = 0.02;
 const PDFJS = "https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/build";
+const COL = { removed: "#d71919", added: "#005feb", box: "#f08c00", ok: "#1a9b3c", flag: "#c0188c" };
 
 function img(b64) { const i = new Image(); i.src = "data:image/png;base64," + b64; i.width = W; i.height = H; i.draggable = false; return i; }
 function layer(el) { el.classList.add("layer"); return el; }
+const barH = () => $("#bar").offsetHeight;
+const viewW = () => view.clientWidth - ($("#rev").hidden ? 0 : $("#rev").offsetWidth);
+const status = i => (REV[i] && REV[i].s) || "";
+const boxColor = i => COL[status(i)] || COL.box;
+const kindOf = i => (D.kinds && D.kinds[i]) || "change";
+// A region as cad_compare reports it: sheet inches from the bottom-left.
+const inches = ([x0, y0, x1, y1]) => [x0 / D.dpi, (H - y1) / D.dpi, x1 / D.dpi, (H - y0) / D.dpi];
 
 function boxes() {
   const ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), m = D.dpi * 0.06, sw = Math.max(3, D.dpi / 50);
   s.setAttribute("class", "boxes"); s.setAttribute("width", W); s.setAttribute("height", H);
   D.regions.forEach(([x0, y0, x1, y1], i) => {
+    const g = document.createElementNS(ns, "g"); g.dataset.i = i; g.setAttribute("class", status(i));
     const r = document.createElementNS(ns, "rect");
     Object.entries({ x: x0 - m, y: y0 - m, width: x1 - x0 + 2 * m, height: y1 - y0 + 2 * m, "stroke-width": sw }).forEach(([k, v]) => r.setAttribute(k, v));
     const t = document.createElementNS(ns, "text");
     t.setAttribute("x", x0 - m); t.setAttribute("y", y0 - m - sw * 2); t.setAttribute("font-size", D.dpi * 0.18); t.textContent = i + 1;
-    s.append(r, t);
+    g.append(r, t); s.append(g);
   });
   s.style.display = $("#showboxes").checked ? "" : "none";
   return s;
@@ -143,6 +203,7 @@ function build() {
     world.append(pane(0, [IM.before, IM.after])); showAfter = true; flip(true);
     blinkT = setInterval(() => flip(), 600);
   }
+  state.className = "";
   apply();
 }
 function swipe() {
@@ -162,20 +223,21 @@ function flip(keep) {
 function apply() { world.style.transform = `translate(${tf.x}px,${tf.y}px) scale(${tf.s})`; }
 function fit() {
   if (!D) return;
-  const vw = view.clientWidth, vh = view.clientHeight - 60, ww = worldW(), wh = H + D.dpi * 0.4;
-  tf.s = Math.min(vw / ww, vh / wh) * 0.97; tf.x = (vw - ww * tf.s) / 2; tf.y = 60 + D.dpi * 0.3 * tf.s + (vh - wh * tf.s) / 2; apply();
+  const top = barH(), vw = viewW(), vh = view.clientHeight - top, ww = worldW(), wh = H + D.dpi * 0.4;
+  tf.s = Math.min(vw / ww, vh / wh) * 0.97; tf.x = (vw - ww * tf.s) / 2; tf.y = top + D.dpi * 0.3 * tf.s + (vh - wh * tf.s) / 2; apply();
 }
 function goto(i) {
   if (!D || !D.regions.length) return;
   cur = (i + D.regions.length) % D.regions.length;
   const [x0, y0, x1, y1] = D.regions[cur], pad = D.dpi * 1.2;
-  const vw = view.clientWidth, vh = view.clientHeight - 60;
+  const top = barH(), vw = viewW(), vh = view.clientHeight - top;
   tf.s = Math.min(vw / (x1 - x0 + 2 * pad), vh / (y1 - y0 + 2 * pad), 1.5);
-  tf.x = vw / 2 - (x0 + x1) / 2 * tf.s; tf.y = 60 + vh / 2 - (y0 + y1) / 2 * tf.s; apply();
-  document.querySelectorAll("#regs button").forEach((b, k) => b.classList.toggle("on", k === cur));
+  tf.x = vw / 2 - (x0 + x1) / 2 * tf.s; tf.y = top + vh / 2 - (y0 + y1) / 2 * tf.s; apply();
+  marks();
+  const ri = document.querySelector(`.ri[data-i="${cur}"]`); if (ri) ri.scrollIntoView({ block: "nearest" });
 }
 
-// Show a comparison: D from cad_compare (PNG data) or from the picker (canvases).
+// Show a comparison: D from cad_compare (PNG data), from a saved viewer, or from the picker (canvases).
 function show(data, layers) {
   D = data; W = D.w; H = D.h; GAP = Math.round(W * 0.03); cur = -1;
   IM = layers || { before: img(D.before), after: img(D.after), overlay: img(D.overlay) };
@@ -187,10 +249,37 @@ function show(data, layers) {
   if (D.names) v.title = "before: " + D.names[0] + "\nafter: " + D.names[1];
   const notes = (D.flags || []).concat(D.notes || []);
   $("#flags").hidden = !notes.length; $("#flags").textContent = notes.map(f => "⚠ " + f).join("   ");
-  const regs = $("#regs"); regs.replaceChildren("Changes:");
-  D.regions.forEach((_, i) => { const b = document.createElement("button"); b.textContent = i + 1; b.onclick = () => goto(i); regs.append(b); });
-  if (!D.regions.length) regs.append(" none");
+  loadReview();
+  regButtons(); revList(); pageNav();
+  $("#rev").style.top = barH() + "px";
   build(); fit();
+}
+
+function regButtons() {
+  const regs = $("#regs"), n = D.regions.length; regs.replaceChildren("Changes:");
+  if (!n) { regs.append(" none"); return; }
+  if (n <= 15) {
+    D.regions.forEach((_, i) => { const b = document.createElement("button"); b.textContent = i + 1; b.dataset.i = i; b.onclick = () => goto(i); regs.append(b); });
+  } else {
+    const p = document.createElement("button"), c = document.createElement("span"), nx = document.createElement("button");
+    p.textContent = "◀"; nx.textContent = "▶"; c.id = "regctr"; p.onclick = () => goto(cur - 1); nx.onclick = () => goto(cur + 1);
+    regs.append(p, c, nx);
+  }
+  marks();
+}
+// Everything that shows a change's status or the current change, brought up to date.
+function marks() {
+  document.querySelectorAll("#regs button[data-i]").forEach(b => { const i = +b.dataset.i; b.className = status(i) + (i === cur ? " on" : ""); });
+  const c = $("#regctr"); if (c) c.textContent = ` ${cur < 0 ? "–" : cur + 1} / ${D.regions.length} `;
+  document.querySelectorAll("svg.boxes g").forEach(g => g.setAttribute("class", status(+g.dataset.i)));
+  document.querySelectorAll(".ri").forEach(r => {
+    const i = +r.dataset.i, s = status(i);
+    r.className = "ri " + s + (i === cur ? " cur" : "");
+    r.querySelector("button.ok").classList.toggle("on", s === "ok");
+    r.querySelector("button.flag").classList.toggle("on", s === "flag");
+  });
+  const n = D.regions.length, ok = REV.filter(r => r.s === "ok").length, fl = REV.filter(r => r.s === "flag").length;
+  $("#revsum").textContent = `${n} change${n === 1 ? "" : "s"} · ${ok} OK · ${fl} flagged · ${n - ok - fl} to review`;
 }
 
 document.querySelectorAll("#modes button").forEach(b => b.onclick = () => { mode = b.dataset.m; build(); if (mode === "side") fit(); });
@@ -203,12 +292,14 @@ view.addEventListener("wheel", e => {
   tf.x = e.clientX - (e.clientX - tf.x) * s / tf.s; tf.y = e.clientY - (e.clientY - tf.y) * s / tf.s; tf.s = s; apply();
 }, { passive: false });
 let drag = null;
-view.addEventListener("pointerdown", e => { drag = { x: e.clientX - tf.x, y: e.clientY - tf.y }; view.classList.add("drag"); view.setPointerCapture(e.pointerId); });
+view.addEventListener("pointerdown", e => { $("#expmenu").hidden = true; drag = { x: e.clientX - tf.x, y: e.clientY - tf.y }; view.classList.add("drag"); view.setPointerCapture(e.pointerId); });
 view.addEventListener("pointermove", e => { if (drag) { tf.x = e.clientX - drag.x; tf.y = e.clientY - drag.y; apply(); } });
 view.addEventListener("pointerup", () => { drag = null; view.classList.remove("drag"); });
+addEventListener("resize", () => { $("#rev").style.top = barH() + "px"; });
 addEventListener("keydown", e => {
   if (!$("#pick").hidden) { if (e.key === "Escape" && D) closePick(); return; }
-  if (e.target.tagName === "INPUT" && e.target.type === "range") return;
+  if (e.key === "Escape") { $("#expmenu").hidden = true; return; }
+  if (e.target.closest && e.target.closest("input:not([type=checkbox]), textarea, select")) return;
   if (e.key === "o" || e.key === "O") { openPick(); return; }
   if (!D) return;
   if (e.code === "Space") { e.preventDefault(); if (mode !== "blink") { mode = "blink"; build(); } clearInterval(blinkT); blinkT = null; flip(); }
@@ -216,19 +307,99 @@ addEventListener("keydown", e => {
   if (e.key === "ArrowLeft") goto(cur - 1);
   if (e.key === "r" || e.key === "R" || e.key === "0") fit();
   if (/^[1-9]$/.test(e.key)) goto(+e.key - 1);
+  if (e.key === "v" || e.key === "V") toggleReview();
+  const st = { k: "ok", K: "ok", f: "flag", F: "flag", u: "", U: "" }[e.key];
+  if (st !== undefined && D.regions.length) { if (cur < 0) { goto(0); return; } setStatus(cur, st); if (st && cur < D.regions.length - 1) goto(cur + 1); }
 });
 
+// ---------------------------------------------------------------- the review
+function reviewKey() {
+  const s = JSON.stringify([D.title, D.names, D.pages, D.regions]);
+  let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return "sheetcompare:" + (h >>> 0).toString(36);
+}
+function loadReview() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(reviewKey()) || "null"); } catch (e) {}
+  const src = saved || D.review || [];
+  REV = D.regions.map((_, i) => ({ s: (src[i] && src[i].s) || "", note: (src[i] && src[i].note) || "" }));
+}
+function saveReview() {
+  D.review = REV;
+  try { localStorage.setItem(reviewKey(), JSON.stringify(REV)); } catch (e) {}
+}
+function setStatus(i, s) { REV[i].s = REV[i].s === s ? "" : s; saveReview(); marks(); }
+function revList() {
+  const list = $("#revlist"); list.replaceChildren();
+  if (!D.regions.length) { list.textContent = "No changes to review."; return; }
+  D.regions.forEach((r, i) => {
+    const [x0, y0, x1, y1] = inches(r), el = document.createElement("div");
+    el.className = "ri"; el.dataset.i = i;
+    el.innerHTML = `<div class="hd"><b>${i + 1}</b><span class="k"></span><button class="ok" title="OK (K)">✓</button><button class="flag" title="Flag (F)">⚑</button></div><input placeholder="note">`;
+    el.querySelector(".k").textContent = `${kindOf(i)} · ${(x1 - x0).toFixed(1)}×${(y1 - y0).toFixed(1)} in at ${x0.toFixed(1)}, ${y0.toFixed(1)}`;
+    const inp = el.querySelector("input"); inp.value = REV[i].note;
+    inp.oninput = () => { REV[i].note = inp.value; saveReview(); };
+    inp.onkeydown = e => { if (e.key === "Enter" || e.key === "Escape") inp.blur(); };
+    el.querySelector("button.ok").onclick = e => { e.stopPropagation(); setStatus(i, "ok"); };
+    el.querySelector("button.flag").onclick = e => { e.stopPropagation(); setStatus(i, "flag"); };
+    el.onclick = e => { if (e.target !== inp) goto(i); };
+    list.append(el);
+  });
+  marks();
+}
+function toggleReview() {
+  const r = $("#rev"); r.hidden = !r.hidden; r.style.top = barH() + "px";
+  $("#revbtn").classList.toggle("on", !r.hidden);
+  if (cur >= 0) goto(cur); else fit();
+}
+$("#revbtn").onclick = toggleReview;
+
 // ---------------------------------------------------------------- the picker
+// picked[k]: { file, buf (ArrayBuffer), pages, labels, page }
 const picked = { before: null, after: null };
 function openPick() { $("#pick").hidden = false; $("#cancel").hidden = !D; msg(""); }
 function closePick() { $("#pick").hidden = true; }
 function msg(t, err) { const m = $("#pickmsg"); m.textContent = t; m.className = err ? "err" : ""; }
-function setSlot(k, f) {
+const ready = () => !!(picked.before && picked.after && picked.before.pages && picked.after.pages);
+function slotUI(k) {
+  const p = picked[k], s = document.querySelector(`.slot[data-k="${k}"]`), fn = s.querySelector(".fn"), pg = s.querySelector(".pg");
+  fn.textContent = p ? p.file.name : "or drop a PDF here"; fn.classList.toggle("set", !!p); fn.title = p ? p.file.name : "";
+  pg.replaceChildren();
+  if (p && p.pages > 1) {
+    const sel = document.createElement("select");
+    for (let n = 1; n <= p.pages; n++) {
+      const o = document.createElement("option"); o.value = n;
+      const lb = p.labels && p.labels[n - 1];
+      o.textContent = lb && lb !== String(n) ? `p. ${n} – ${lb}` : `page ${n}`; sel.append(o);
+    }
+    sel.value = p.page;
+    sel.onchange = () => {
+      p.page = +sel.value;
+      const o = picked[k === "before" ? "after" : "before"];
+      if ($("#linkpg").checked && o && o.pages >= p.page) { o.page = p.page; slotUI(k === "before" ? "after" : "before"); }
+    };
+    pg.append(sel, ` of ${p.pages}`);
+  } else if (p && p.pages === 1) pg.textContent = "1 page";
+  $("#linkrow").hidden = !(picked.before && picked.after && picked.before.pages > 1 && picked.after.pages > 1);
+  $("#go").disabled = !ready();
+}
+async function setSlot(k, f) {
   if (f && !/\.pdf$/i.test(f.name) && f.type !== "application/pdf") { msg(f.name + " is not a PDF.", true); return; }
-  picked[k] = f || null;
-  const fn = document.querySelector(`.slot[data-k="${k}"] .fn`);
-  fn.textContent = f ? f.name : "or drop a PDF here"; fn.classList.toggle("set", !!f); fn.title = f ? f.name : "";
-  $("#go").disabled = !(picked.before && picked.after); msg("");
+  if (!f) { picked[k] = null; slotUI(k); return; }
+  const p = picked[k] = { file: f, buf: null, pages: 0, labels: null, page: 1 };
+  slotUI(k); msg("Reading " + f.name + "…");
+  try {
+    p.buf = await f.arrayBuffer();
+    const lib = await loadPdfjs(), doc = await lib.getDocument({ data: new Uint8Array(p.buf.slice(0)), isEvalSupported: false }).promise;
+    try { p.pages = doc.numPages; p.labels = await doc.getPageLabels().catch(() => null); } finally { doc.destroy(); }
+    if (picked[k] !== p) return;                         // replaced while it was being read
+    const o = picked[k === "before" ? "after" : "before"];
+    if (o && $("#linkpg").checked && o.page > 1 && o.page <= p.pages) p.page = o.page;
+    slotUI(k); msg("");
+  } catch (err) {
+    if (picked[k] === p) { picked[k] = null; slotUI(k); }
+    msg(`${f.name} could not be read as a PDF: ${err.message || err}`, true);
+  }
 }
 document.querySelectorAll(".slot").forEach(s => {
   const k = s.dataset.k, inp = s.querySelector("input");
@@ -243,15 +414,37 @@ addEventListener("dragover", e => e.preventDefault());
 addEventListener("drop", e => { e.preventDefault(); openPick(); msg("Drop each PDF on its Before or After box.", true); });
 $("#open").onclick = openPick;
 $("#cancel").onclick = closePick;
-$("#swap").onclick = () => { const b = picked.before; setSlot("before", picked.after); setSlot("after", b); };
-$("#go").onclick = async () => {
-  const btns = document.querySelectorAll("#pick button"); btns.forEach(b => b.disabled = true);
+$("#swap").onclick = () => { [picked.before, picked.after] = [picked.after, picked.before]; slotUI("before"); slotUI("after"); };
+$("#go").onclick = () => runCompare(picked.before, picked.after, +$("#dpi").value, t => msg(t), t => msg(t, true));
+
+async function runCompare(pa, pb, dpi, say, fail) {
+  const btns = document.querySelectorAll("#pick button, #pagenav button"); btns.forEach(b => b.disabled = true);
   try {
-    const r = await comparePdfs(picked.before, picked.after, +$("#dpi").value, t => msg(t));
+    const r = await comparePdfs(pa, pb, dpi, say);
+    session = { before: pa, after: pb, dpi };
     show(r.data, r.layers); closePick();
-  } catch (err) { msg(err.message || String(err), true); console.error(err); }
-  finally { btns.forEach(b => b.disabled = false); $("#go").disabled = !(picked.before && picked.after); }
-};
+  } catch (err) { fail(err.message || String(err)); console.error(err); }
+  finally { btns.forEach(b => b.disabled = false); $("#go").disabled = !ready(); }
+}
+// Step both PDFs of the last compare a page on: a sheet set walked one sheet at a time.
+function pageNav() {
+  const s = session, on = !!(s && D.pages && (s.before.pages > 1 || s.after.pages > 1));
+  $("#pagenav").hidden = !on;
+  if (!on) return;
+  const [a, b] = D.pages;
+  $("#pgtxt").textContent = a === b ? ` page ${a} of ${Math.max(s.before.pages, s.after.pages)} ` : ` pages ${a} → ${b} `;
+  $("#pgprev").disabled = a <= 1 && b <= 1;
+  $("#pgnext").disabled = a >= s.before.pages && b >= s.after.pages;
+}
+function stepPage(d) {
+  const s = session, [a, b] = D.pages;
+  const pa = { ...s.before, page: Math.min(Math.max(a + d, 1), s.before.pages) };
+  const pb = { ...s.after, page: Math.min(Math.max(b + d, 1), s.after.pages) };
+  s.before.page = pa.page; s.after.page = pb.page;
+  runCompare(pa, pb, s.dpi, t => { state.className = ""; state.textContent = t; }, t => { state.className = "err"; state.textContent = t; });
+}
+$("#pgprev").onclick = () => stepPage(-1);
+$("#pgnext").onclick = () => stepPage(1);
 
 // ---------------------------------------------------------------- the compare, in the browser
 // pdf.js, inlined by cadkit/compare.py (cadkit/vendor/pdfjs) so a compare works offline:
@@ -278,10 +471,11 @@ async function loadPdfjs() {
 }
 const tick = () => new Promise(r => setTimeout(r, 0));
 
-async function rasterize(lib, bytes, dpi) {
-  const doc = await lib.getDocument({ data: bytes, isEvalSupported: false }).promise;
+async function rasterize(lib, buf, pageNo, dpi) {
+  // A copy: pdf.js may take over the buffer it is given, and the picked file is used again.
+  const doc = await lib.getDocument({ data: new Uint8Array(buf.slice(0)), isEvalSupported: false }).promise;
   try {
-    const page = await doc.getPage(1), size = page.getViewport({ scale: 1 });
+    const page = await doc.getPage(pageNo), size = page.getViewport({ scale: 1 });
     const vp = page.getViewport({ scale: dpi / 72 });
     const w = Math.round(vp.width), h = Math.round(vp.height);
     if (w > 16000 || h > 16000 || w * h > 1.2e8) throw new Error(`At ${dpi} dpi this sheet is ${w}×${h} px, more than a browser canvas holds. Pick a lower resolution.`);
@@ -291,7 +485,7 @@ async function rasterize(lib, bytes, dpi) {
     await page.render({ canvasContext: ctx, viewport: vp }).promise;
     const px = ctx.getImageData(0, 0, w, h).data, g = new Uint8Array(w * h);
     for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = (px[j] * 299 + px[j + 1] * 587 + px[j + 2] * 114 + 500) / 1000 | 0;
-    return { canvas: cv, gray: g, w, h, in: [size.width / 72, size.height / 72], pages: doc.numPages };
+    return { canvas: cv, gray: g, w, h, in: [size.width / 72, size.height / 72] };
   } finally { doc.destroy(); }
 }
 
@@ -355,16 +549,18 @@ function sameBytes(a, b) {
   return true;
 }
 
-async function comparePdfs(fa, fb, dpi, say) {
+// pa, pb: picked files, { file, buf, pages, labels, page }.
+async function comparePdfs(pa, pb, dpi, say) {
+  const fa = pa.file, fb = pb.file, multi = pa.pages > 1 || pb.pages > 1;
+  const nm = p => p.file.name + (multi ? ` p. ${p.page}` : "");
   say("Loading the PDF reader…"); const lib = await loadPdfjs();
-  const [ba, bb] = await Promise.all([fa.arrayBuffer(), fb.arrayBuffer()]);
-  const identical = sameBytes(ba, bb);
-  say(`Rendering ${fa.name} at ${dpi} dpi…`); await tick();
-  const A = await rasterize(lib, new Uint8Array(ba), dpi);
-  say(`Rendering ${fb.name} at ${dpi} dpi…`); await tick();
-  const B = await rasterize(lib, new Uint8Array(bb), dpi);
+  const identical = pa.page === pb.page && sameBytes(pa.buf, pb.buf);
+  say(`Rendering ${nm(pa)} at ${dpi} dpi…`); await tick();
+  const A = await rasterize(lib, pa.buf, pa.page, dpi);
+  say(`Rendering ${nm(pb)} at ${dpi} dpi…`); await tick();
+  const B = await rasterize(lib, pb.buf, pb.page, dpi);
   if (Math.abs(A.in[0] - B.in[0]) > SIZE_TOL || Math.abs(A.in[1] - B.in[1]) > SIZE_TOL)
-    throw new Error(`The two PDFs are on different paper (${A.in.map(v => v.toFixed(2)).join("×")} in vs ${B.in.map(v => v.toFixed(2)).join("×")} in), `
+    throw new Error(`The two pages are on different paper (${A.in.map(v => v.toFixed(2)).join("×")} in vs ${B.in.map(v => v.toFixed(2)).join("×")} in), `
       + "so a pixel compare would call everything a change. Compare renders of the same layout.");
   if (Math.abs(A.w - B.w) > 1 || Math.abs(A.h - B.h) > 1) throw new Error(`The renders differ in size: ${A.w}×${A.h} vs ${B.w}×${B.h}.`);
   const w = Math.min(A.w, B.w), h = Math.min(A.h, B.h), a = crop(A, w, h), b = crop(B, w, h);
@@ -385,18 +581,288 @@ async function comparePdfs(fa, fb, dpi, say) {
   const ink = { before: +(100 * inkA / diff.length).toFixed(4), after: +(100 * inkB / diff.length).toFixed(4) };
 
   const flags = [], notes = [];
-  if (identical) flags.push("IDENTICAL BYTES: before and after are byte-for-byte the same PDF. Two exports never are; this is one file twice, so 0 proves nothing.");
+  if (identical) flags.push("IDENTICAL: before and after are the same page of byte-for-byte the same PDF. Two exports never are; this is one file twice, so 0 proves nothing.");
   for (const side of ["before", "after"])
     if (ink[side] < BLANK_INK_PCT) flags.push(`BLANK ${side.toUpperCase()}: ${ink[side]}% ink. A blank page compares clean against anything empty; the result proves nothing about the sheet.`);
-  [[fa, A], [fb, B]].forEach(([f, r]) => { if (r.pages > 1) notes.push(`${f.name} has ${r.pages} pages; only page 1 was compared.`); });
+  if (multi && pa.page !== pb.page) notes.push(`Different pages: ${nm(pa)} against ${nm(pb)}.`);
   const verdict = regions.length ? `${regions.length} CHANGED REGION(S)`
     : !flags.length ? `NO CHANGES: 0 regions (${noise.px} px of specks discarded in ${noise.groups} group(s))`
     : "0 REGIONS, BUT THAT PROVES NOTHING (see flags)";
 
   const oc = document.createElement("canvas"); oc.width = w; oc.height = h; oc.getContext("2d").putImageData(ov, 0, 0);
-  const data = { title: fb.name.replace(/\.pdf$/i, ""), dpi, w, h, names: [fa.name, fb.name], verdict, flags, notes,
-                 regions: regions.map(r => [r.x0, r.y0, r.x1, r.y1]), changed_px: changed, noise, ink_pct: ink };
+  const label = p => (p.labels && p.labels[p.page - 1]) || "";
+  const data = { title: fb.name.replace(/\.pdf$/i, "") + (multi ? ` · p. ${pb.page}${label(pb) ? " " + label(pb) : ""}` : ""),
+                 dpi, w, h, names: [nm(pa), nm(pb)], pages: [pa.page, pb.page], verdict, flags, notes,
+                 regions: regions.map(r => [r.x0, r.y0, r.x1, r.y1]),
+                 kinds: regions.map(r => r.removed_px === 0 ? "added" : r.added_px === 0 ? "removed" : "changed"),
+                 changed_px: changed, noise, ink_pct: ink };
   return { data, layers: { before: A.canvas, after: B.canvas, overlay: oc } };
+}
+
+// ---------------------------------------------------------------- export
+$("#expbtn").onclick = e => { e.stopPropagation(); $("#expmenu").hidden = !$("#expmenu").hidden; };
+addEventListener("click", e => { if (!e.target.closest(".menu")) $("#expmenu").hidden = true; });
+document.querySelectorAll("#expmenu button").forEach(b => b.onclick = async () => {
+  $("#expmenu").hidden = true;
+  if (!D) { state.textContent = "Nothing to export: open two PDFs first."; return; }
+  const all = document.querySelectorAll("#expmenu button"); all.forEach(x => x.disabled = true);
+  const was = state.textContent;
+  try { await EXPORTS[b.dataset.x](); state.className = ""; state.textContent = was; }
+  catch (err) { console.error(err); state.className = "err"; state.textContent = "Export failed: " + (err.message || err); }
+  finally { all.forEach(x => x.disabled = false); }
+});
+const busy = async t => { state.className = ""; state.textContent = t; await tick(); await tick(); };
+const safe = s => s.replace(/[\\/:*?"<>|]+/g, "_").trim() || "compare";
+function download(blob, name) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+const toBlob = (cv, type, q) => new Promise((ok, no) => cv.toBlob(b => b ? ok(b) : no(new Error("the browser could not encode the image")), type, q));
+const b64 = blob => new Promise(ok => { const r = new FileReader(); r.onload = () => ok(r.result.split(",")[1]); r.readAsDataURL(blob); });
+async function source(k) { const el = IM[k]; if (el.decode) await el.decode(); return el; }
+const jsLit = v => JSON.stringify(v).replace(/<\//g, "<\\/").replace(/<!-{2}/g, "\\u003C!--");
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+
+// A label on a filled tag, as cad_compare's annotate() draws it.
+function tagText(ctx, t, x, y, fs, bg, fg = "#fff") {
+  ctx.font = `bold ${fs}px Arial, sans-serif`; ctx.textBaseline = "top";
+  const tw = ctx.measureText(t).width, pad = Math.max(2, fs / 6);
+  ctx.fillStyle = bg; ctx.fillRect(x, y, tw + pad * 2, fs * 1.25);
+  ctx.fillStyle = fg; ctx.fillText(t, x + pad, y + fs * 0.12);
+}
+// Region boxes and numbers drawn onto ctx, for a sheet window (sx, sy, sw) scaled by k.
+function drawBoxes(ctx, sx, sy, k, fs, only) {
+  const m = D.dpi * 0.06, lw = Math.max(2, Math.round(fs / 10));
+  D.regions.forEach(([x0, y0, x1, y1], i) => {
+    if (only !== undefined && only !== i) return;
+    const bx = (x0 - m - sx) * k, by = (y0 - m - sy) * k, bw = (x1 - x0 + 2 * m) * k, bh = (y1 - y0 + 2 * m) * k;
+    ctx.lineWidth = lw; ctx.strokeStyle = boxColor(i); ctx.strokeRect(bx, by, bw, bh);
+    const th = fs * 1.25; tagText(ctx, String(i + 1), bx, by - th >= 0 ? by - th : by, fs, boxColor(i));
+  });
+}
+function legend(ctx, x, y, fs, lines) {
+  ctx.font = `${fs}px Arial, sans-serif`;
+  const keys = [["removed (before only)", COL.removed], ["added (after only)", COL.added], ["unchanged", "#a0a0a0"]];
+  const step = fs * 1.5, wd = Math.max(...keys.map(([t]) => ctx.measureText(t).width), ...lines.map(t => ctx.measureText(t).width)) + fs * 3;
+  ctx.fillStyle = "#fff"; ctx.strokeStyle = "#a0a0a0"; ctx.lineWidth = 1;
+  ctx.fillRect(x - fs / 2, y - fs / 2, wd, step * (keys.length + lines.length) + fs / 2);
+  ctx.strokeRect(x - fs / 2, y - fs / 2, wd, step * (keys.length + lines.length) + fs / 2);
+  ctx.textBaseline = "top";
+  lines.forEach(t => { ctx.fillStyle = "#000"; ctx.fillText(t, x, y); y += step; });
+  keys.forEach(([t, c]) => { ctx.fillStyle = c; ctx.fillRect(x, y, fs, fs); ctx.fillStyle = "#000"; ctx.fillText(t, x + fs * 2, y - fs / 8); y += step; });
+}
+// The whole sheet: overlay, numbered boxes, legend. Shared by the PNG and the PDF.
+async function annotatedSheet() {
+  const cv = document.createElement("canvas"); cv.width = W; cv.height = H;
+  const ctx = cv.getContext("2d"); ctx.drawImage(await source("overlay"), 0, 0);
+  const fs = Math.max(14, Math.min(40, Math.round(Math.max(W, H) / 90)));
+  legend(ctx, fs, fs, fs, [D.title, D.verdict || "", today()]);
+  drawBoxes(ctx, 0, 0, 1, fs);
+  return cv;
+}
+function reviewRows() {
+  return D.regions.map((r, i) => {
+    const [x0, y0, x1, y1] = inches(r);
+    return { n: i + 1, kind: kindOf(i), x0, y0, x1, y1, status: { ok: "OK", flag: "FLAGGED" }[status(i)] || "", note: REV[i] ? REV[i].note : "" };
+  });
+}
+
+const EXPORTS = {
+  async html() {
+    await busy("Writing the viewer…");
+    const d = { ...D, review: REV };
+    for (const k of ["before", "after", "overlay"]) {
+      const el = IM[k];
+      if (el.tagName === "IMG") { d[k] = el.src.split(",")[1]; continue; }
+      await busy(`Writing the viewer: encoding ${k}…`);
+      d[k] = await b64(await toBlob(el, "image/png"));
+    }
+    // The `let D = ...;` line is swapped whole: neither JSON writer leaves a raw newline in it.
+    const i = PRISTINE.indexOf("let D = "), j = PRISTINE.indexOf(String.fromCharCode(10), i);
+    if (i < 0 || j < 0) throw new Error("this page's own source is not in the expected shape");
+    const html = PRISTINE.slice(0, i) + "let D = " + jsLit(d) + ";" + PRISTINE.slice(j);
+    download(new Blob([html], { type: "text/html" }), safe(D.title) + " - compare.html");
+  },
+  async png() {
+    await busy("Drawing the overlay…");
+    download(await toBlob(await annotatedSheet(), "image/png"), safe(D.title) + " - overlay.png");
+  },
+  async pdf() {
+    await busy("Drawing the overlay…");
+    const jpg = new Uint8Array(await (await toBlob(await annotatedSheet(), "image/jpeg", 0.9)).arrayBuffer());
+    await busy("Writing the PDF…");
+    download(new Blob([pdfFile(jpg)], { type: "application/pdf" }), safe(D.title) + " - overlay.pdf");
+  },
+  async csv() {
+    const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+    const rows = [["n", "kind", "x0_in", "y0_in", "x1_in", "y1_in", "status", "note"]]
+      .concat(reviewRows().map(r => [r.n, r.kind, r.x0.toFixed(2), r.y0.toFixed(2), r.x1.toFixed(2), r.y1.toFixed(2), r.status, r.note]));
+    download(new Blob([String.fromCharCode(0xFEFF) + rows.map(r => r.map(q).join(",")).join("\r\n") + "\r\n"], { type: "text/csv" }), safe(D.title) + " - changes.csv");
+  },
+  async blink() {
+    // The sheet window on screen (the left pane, in side by side), clamped to the sheet.
+    const top = barH();
+    let x0 = Math.max(0, -tf.x / tf.s), y0 = Math.max(0, (top - tf.y) / tf.s);
+    let x1 = Math.min(W, (viewW() - tf.x) / tf.s), y1 = Math.min(H, (view.clientHeight - tf.y) / tf.s);
+    if (x1 - x0 < 10 || y1 - y0 < 10) { x0 = 0; y0 = 0; x1 = W; y1 = H; }
+    const [ow, oh] = outSize(x1 - x0, y1 - y0, 960, 720);
+    await busy("Drawing the GIF frames…");
+    const frames = [];
+    for (const [k, t] of [["before", "BEFORE"], ["after", "AFTER"]]) {
+      const cv = frame(await source(k), x0, y0, x1 - x0, y1 - y0, ow, oh);
+      const ctx = cv.getContext("2d"), fs = Math.max(14, Math.round(oh / 22));
+      drawBoxes(ctx, x0, y0, ow / (x1 - x0), Math.max(12, Math.round(fs * 0.8)));
+      tagText(ctx, t, 8, 8, fs, t === "AFTER" ? COL.added : COL.removed);
+      frames.push({ cv, delay: 80 });
+    }
+    await busy("Encoding the GIF…");
+    download(new Blob([gif(frames, ow, oh)], { type: "image/gif" }), safe(D.title) + " - blink.gif");
+  },
+  async tour() {
+    const ow = 800, oh = 560, frames = [], n = D.regions.length, fs = 20;
+    const whole = frame(await source("overlay"), 0, 0, W, H, ...outSize(W, H, ow, oh));
+    const big = document.createElement("canvas"); big.width = ow; big.height = oh;
+    const bctx = big.getContext("2d"); bctx.fillStyle = "#8a8f96"; bctx.fillRect(0, 0, ow, oh);
+    bctx.drawImage(whole, (ow - whole.width) / 2, (oh - whole.height) / 2);
+    const k0 = whole.width / W;
+    bctx.save(); bctx.translate((ow - whole.width) / 2, (oh - whole.height) / 2); drawBoxes(bctx, 0, 0, k0, 12); bctx.restore();
+    tagText(bctx, `${D.title} · ${n} change${n === 1 ? "" : "s"}`, 8, 8, fs, "#1f2328");
+    frames.push({ cv: big, delay: 250 });
+    const caption = (ctx, i, what) => {
+      const r = REV[i] || {}, st = { ok: " · OK", flag: " · FLAGGED" }[r.s] || "";
+      tagText(ctx, `Change ${i + 1} of ${n} · ${kindOf(i)}${st} · ${what}`, 8, 8, fs, "#1f2328");
+      if (r.note) tagText(ctx, r.note.slice(0, 80), 8, oh - fs * 1.25 - 8, fs - 2, "#1f2328");
+    };
+    for (let i = 0; i < n; i++) {
+      await busy(`Drawing change ${i + 1} of ${n}…`);
+      const [x0, y0, x1, y1] = D.regions[i], pad = D.dpi * 1.2;
+      // The change with a margin, widened to the frame's shape, kept on the sheet where it can be.
+      let cw = x1 - x0 + 2 * pad, ch = y1 - y0 + 2 * pad;
+      if (cw / ch > ow / oh) ch = cw * oh / ow; else cw = ch * ow / oh;
+      const cx = Math.min(Math.max((x0 + x1 - cw) / 2, 0), Math.max(0, W - cw));
+      const cy = Math.min(Math.max((y0 + y1 - ch) / 2, 0), Math.max(0, H - ch));
+      for (const [k, what, delay] of [["overlay", "overlay", 140], ["before", "before", 70], ["after", "after", 70]]) {
+        const cv = frame(await source(k), cx, cy, cw, ch, ow, oh), ctx = cv.getContext("2d");
+        drawBoxes(ctx, cx, cy, ow / cw, 16, i);
+        caption(ctx, i, what);
+        frames.push({ cv, delay });
+      }
+    }
+    await busy(`Encoding the GIF (${frames.length} frames)…`);
+    download(new Blob([gif(frames, ow, oh)], { type: "image/gif" }), safe(D.title) + " - tour.gif");
+  },
+};
+function outSize(w, h, mw, mh) { const k = Math.min(mw / w, mh / h, 1); return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))]; }
+// A window of a sheet layer, scaled to ow x oh on white.
+function frame(src, sx, sy, sw, sh, ow, oh) {
+  const cv = document.createElement("canvas"); cv.width = ow; cv.height = oh;
+  const ctx = cv.getContext("2d"); ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, ow, oh);
+  ctx.imageSmoothingQuality = "high"; ctx.drawImage(src, sx, sy, sw, sh, 0, 0, ow, oh);
+  return cv;
+}
+
+// ---- GIF: a 6x6x6 colour cube plus 40 greys, LZW, looping.
+const GIF_PAL = (() => {
+  const p = new Uint8Array(768); let n = 0;
+  for (let r = 0; r < 6; r++) for (let g = 0; g < 6; g++) for (let b = 0; b < 6; b++) { p[n++] = r * 51; p[n++] = g * 51; p[n++] = b * 51; }
+  for (let i = 0; i < 40; i++) { const v = Math.round(i * 255 / 39); p[n++] = v; p[n++] = v; p[n++] = v; }
+  return p;
+})();
+function indices(cv) {
+  const d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data, out = new Uint8Array(cv.width * cv.height);
+  for (let i = 0, j = 0; i < out.length; i++, j += 4) {
+    const r = d[j], g = d[j + 1], b = d[j + 2], hi = Math.max(r, g, b), lo = Math.min(r, g, b);
+    out[i] = hi - lo < 16 ? 216 + Math.round((r + g + b) / 3 * 39 / 255)
+                          : 36 * Math.round(r / 51) + 6 * Math.round(g / 51) + Math.round(b / 51);
+  }
+  return out;
+}
+function lzw(ix) {
+  // Variable-length codes, 8-bit roots; the code size steps up as the decoder's will.
+  const out = [], CLEAR = 256, EOI = 257, dict = new Int16Array(4096 * 256).fill(-1);
+  let size = 9, next = 258, acc = 0, bits = 0;
+  const put = c => { acc |= c << bits; bits += size; while (bits >= 8) { out.push(acc & 255); acc >>>= 8; bits -= 8; } };
+  const code = c => { put(c); if (next >= (1 << size) && size < 12) size++; };
+  put(CLEAR);
+  let pre = ix[0];
+  for (let i = 1; i < ix.length; i++) {
+    const k = ix[i], key = (pre << 8) | k, v = dict[key];
+    if (v >= 0) { pre = v; continue; }
+    code(pre);
+    if (next < 4096) dict[key] = next++;
+    else { put(CLEAR); dict.fill(-1); size = 9; next = 258; }
+    pre = k;
+  }
+  code(pre); put(EOI);
+  if (bits > 0) out.push(acc & 255);
+  return out;
+}
+function gif(frames, w, h) {
+  const b = [], u16 = v => b.push(v & 255, v >> 8), str = s => { for (const c of s) b.push(c.charCodeAt(0)); };
+  str("GIF89a"); u16(w); u16(h); b.push(0xF7, 0, 0); for (const v of GIF_PAL) b.push(v);
+  b.push(0x21, 0xFF, 11); str("NETSCAPE2.0"); b.push(3, 1, 0, 0, 0);          // loop forever
+  for (const f of frames) {
+    b.push(0x21, 0xF9, 4, 0); u16(f.delay); b.push(0, 0);                      // delay, in 1/100 s
+    b.push(0x2C); u16(0); u16(0); u16(w); u16(h); b.push(0, 8);
+    const data = lzw(indices(f.cv));
+    for (let i = 0; i < data.length; i += 255) { const n = Math.min(255, data.length - i); b.push(n); for (let j = 0; j < n; j++) b.push(data[i + j]); }
+    b.push(0);
+  }
+  b.push(0x3B);
+  return new Uint8Array(b);
+}
+
+// ---- PDF: page 1 the annotated sheet (JPEG) at sheet size; then letter pages listing the changes.
+function pdfFile(jpg) {
+  const parts = [], offs = [];
+  let len = 0;
+  // WinAnsiEncoding: Latin-1 plus the typographic marks Windows keeps in 0x80-0x9F.
+  const WIN = { 0x2013: 0x96, 0x2014: 0x97, 0x2018: 0x91, 0x2019: 0x92, 0x201C: 0x93, 0x201D: 0x94, 0x2022: 0x95, 0x2026: 0x85, 0x20AC: 0x80 };
+  const latin = s => { const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a[i] = c < 256 ? c : WIN[c] || 63; } return a; };
+  const push = x => { const a = typeof x === "string" ? latin(x) : x; parts.push(a); len += a.length; };
+  const esc = s => String(s).replace(/[\\()]/g, m => "\\" + m).replace(/[\r\n\t]+/g, " ");
+  const objs = [];                                    // [n, body (string or [string, bytes, string])]
+  const add = body => { objs.push(body); return objs.length; };
+  const sw = W / D.dpi * 72, sh = H / D.dpi * 72;
+  const fR = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+  const fB = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
+  const im = add([`<< /Type /XObject /Subtype /Image /Width ${W} /Height ${H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`, jpg, "\nendstream"]);
+  const pagesN = add(null), kids = [];
+  const page = (w, h, content) => {
+    const c = add(`<< /Length ${latin(content).length} >>\nstream\n${content}\nendstream`);
+    kids.push(add(`<< /Type /Page /Parent ${pagesN} 0 R /MediaBox [0 0 ${w.toFixed(2)} ${h.toFixed(2)}] /Resources << /XObject << /Im0 ${im} 0 R >> /Font << /F1 ${fR} 0 R /F2 ${fB} 0 R >> >> /Contents ${c} 0 R >>`));
+  };
+  page(sw, sh, `q ${sw.toFixed(2)} 0 0 ${sh.toFixed(2)} 0 0 cm /Im0 Do Q`);
+  // The change list: letter landscape, 10 pt.
+  const PW = 792, PH = 612, cols = [36, 66, 126, 330, 400, 470], rows = reviewRows(), per = 36;
+  const t = (x, y, s, f = "F1", z = 10) => `BT /${f} ${z} Tf 1 0 0 1 ${x} ${y} Tm (${esc(s)}) Tj ET\n`;
+  for (let p0 = 0; p0 < Math.max(rows.length, 1); p0 += per) {
+    let c = t(36, 570, D.title, "F2", 14) + t(36, 552, `${D.verdict || ""}   ·   ${today()}`);
+    if (D.names) c += t(36, 538, `before: ${D.names[0]}    after: ${D.names[1]}`, "F1", 9);
+    let y = 510;
+    ["#", "kind", "where: x0, y0 – x1, y1 (in from bottom-left)", "size (in)", "status", "note"].forEach((h, k) => c += t(cols[k], y, h, "F2", 9));
+    y -= 16;
+    rows.slice(p0, p0 + per).forEach(r => {
+      [String(r.n), r.kind, `${r.x0.toFixed(2)}, ${r.y0.toFixed(2)} – ${r.x1.toFixed(2)}, ${r.y1.toFixed(2)}`,
+       `${(r.x1 - r.x0).toFixed(1)} × ${(r.y1 - r.y0).toFixed(1)}`, r.status, r.note.slice(0, 60)].forEach((s, k) => c += t(cols[k], y, s));
+      y -= 13;
+    });
+    if (!rows.length) c += t(36, y, "No changes.");
+    page(PW, PH, c);
+  }
+  objs[pagesN - 1] = `<< /Type /Pages /Kids [${kids.map(k => k + " 0 R").join(" ")}] /Count ${kids.length} >>`;
+  const cat = add(`<< /Type /Catalog /Pages ${pagesN} 0 R >>`);
+  push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+  objs.forEach((body, i) => {
+    offs[i] = len; push(`${i + 1} 0 obj\n`);
+    if (Array.isArray(body)) body.forEach(push); else push(body);
+    push("\nendobj\n");
+  });
+  const x = len;
+  push(`xref\n0 ${objs.length + 1}\n0000000000 65535 f \n` + offs.map(o => String(o).padStart(10, "0") + " 00000 n \n").join(""));
+  push(`trailer\n<< /Size ${objs.length + 1} /Root ${cat} 0 R >>\nstartxref\n${x}\n%%EOF\n`);
+  const out = new Uint8Array(len); let o = 0; for (const a of parts) { out.set(a, o); o += a.length; }
+  return out;
 }
 
 $("#nopdfjs").hidden = !!PDFJS_SRC;
