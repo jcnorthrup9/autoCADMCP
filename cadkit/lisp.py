@@ -42,13 +42,151 @@ def lisp_path(path: str) -> str:
     return path.replace("\\", "/")
 
 
+#: The command line truncates input at around 2,000 characters, and it does so silently. A
+#: truncated expression has unbalanced parens, so AutoCAD sits at a "(_>" prompt and every
+#: later SendCommand queues behind it: the session hangs instead of failing. So no single
+#: SendCommand may exceed this. (Carried over from the original autocad-mcp server.py, where a
+#: long eval_lisp hung the session that way on 2026-12-08.)
+MAX_LINE = 1800
+
+
+def one_line(src: str) -> str:
+    """Strip `;` and `;| |;` comments and fold whitespace outside strings onto one line.
+
+    A newline at the command line is Enter, so a multi-line program sent as-is is run a line
+    at a time. Strings are copied untouched, escapes and all.
+    """
+    out, i, n = [], 0, len(src)
+    while i < n:
+        c = src[i]
+        if c == '"':
+            j = i + 1
+            while j < n and src[j] != '"':
+                j += 2 if src[j] == "\\" else 1
+            out.append(src[i:j + 1])
+            i = j + 1
+        elif src.startswith(";|", i):
+            j = src.find("|;", i + 2)
+            i = n if j < 0 else j + 2
+            out.append(" ")
+        elif c == ";":
+            j = src.find("\n", i)
+            i = n if j < 0 else j
+        elif c in "\r\n\t":
+            out.append(" ")
+            i += 1
+        else:
+            out.append(c)
+            i += 1
+    return _squeeze("".join(out))
+
+
+def _squeeze(s: str) -> str:
+    """Collapse runs of spaces outside strings."""
+    out, i, n, prev_space = [], 0, len(s), False
+    while i < n:
+        c = s[i]
+        if c == '"':
+            j = i + 1
+            while j < n and s[j] != '"':
+                j += 2 if s[j] == "\\" else 1
+            out.append(s[i:j + 1])
+            i, prev_space = j + 1, False
+            continue
+        if c == " ":
+            if not prev_space:
+                out.append(c)
+            prev_space = True
+        else:
+            out.append(c)
+            prev_space = False
+        i += 1
+    return "".join(out).strip()
+
+
+def top_level_forms(src: str) -> list[str]:
+    """Split one-lined AutoLISP into its top-level forms. Refuses unbalanced parens."""
+    forms: list[str] = []
+    depth, start, i, n = 0, None, 0, len(src)
+    while i < n:
+        c = src[i]
+        if c == '"':
+            if start is None:
+                start = i
+            j = i + 1
+            while j < n and src[j] != '"':
+                j += 2 if src[j] == "\\" else 1
+            if j >= n:
+                raise Refused("unterminated string in LISP source")
+            i = j + 1
+            if depth == 0:
+                forms.append(src[start:i])
+                start = None
+            continue
+        if c == "(":
+            if start is None:
+                start = i
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth < 0:
+                raise Refused("unbalanced parentheses in LISP source (extra ')')")
+            if depth == 0:
+                forms.append(src[start:i + 1])
+                start = None
+        elif c == " " and depth == 0 and start is not None:
+            forms.append(src[start:i])
+            start = None
+        elif c != " " and start is None:
+            start = i
+        i += 1
+    if depth != 0:
+        #: Sending this would leave AutoCAD at "(_>" -- exactly the hang this module prevents.
+        raise Refused(f"unbalanced parentheses in LISP source ({depth} unclosed)")
+    if start is not None:
+        forms.append(src[start:])
+    return forms
+
+
+def chunks(src: str, limit: int = MAX_LINE) -> list[str]:
+    """Pack whole top-level forms into command lines no longer than `limit`.
+
+    A form is never split: one that alone exceeds the limit is refused, because the only safe
+    fix is in the source (break it into smaller defuns).
+    """
+    out: list[str] = []
+    cur = ""
+    for f in top_level_forms(one_line(src)):
+        if len(f) > limit:
+            raise Refused(
+                f"one top-level LISP form is {len(f)} chars (limit {limit}); the command line "
+                "would truncate it and hang AutoCAD. Split it into smaller defuns.",
+                form_chars=len(f), limit=limit)
+        if cur and len(cur) + 1 + len(f) > limit:
+            out.append(cur)
+            cur = f
+        else:
+            cur = f"{cur} {f}" if cur else f
+    if cur:
+        out.append(cur)
+    return out
+
+
 def send(doc: Any, source: str) -> None:
-    """Queue a LISP program. Returns immediately -- it does NOT wait."""
+    """Queue a LISP program. Returns immediately -- it does NOT wait.
+
+    The program goes as one or more command lines of whole top-level forms, each under
+    `MAX_LINE`, in order. AutoCAD runs queued input in sequence, so a program split this way
+    behaves as the one-line original would.
+    """
     from .com import retry
 
-    if not source.endswith("\n"):
-        source += "\n"
-    retry(lambda: doc.SendCommand(source))
+    parts = chunks(source)
+    if len(parts) > 1:
+        log.debug("LISP program sent as %d command lines", len(parts))
+    for part in parts:
+        line = part + "\n"
+        retry(lambda line=line: doc.SendCommand(line))
 
 
 #: Every generated program writes this as its last line. Its presence is the only proof that

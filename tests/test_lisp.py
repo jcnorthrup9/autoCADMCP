@@ -142,3 +142,69 @@ def test_entget_program_survives_an_empty_selection_set():
 
 def test_lisp_path_uses_forward_slashes():
     assert lisp.lisp_path(r"C:\a\b.pdf") == "C:/a/b.pdf"
+
+
+# ------------------------------------------------------------------ command-line chunking
+class _Doc:
+    """Records every SendCommand, so a test can see the lines AutoCAD would receive."""
+
+    def __init__(self):
+        self.sent: list[str] = []
+
+    def SendCommand(self, s):
+        self.sent.append(s)
+
+
+def test_one_line_strips_comments_but_not_strings():
+    src = '(princ "a ; not a comment")  ; real comment\n;| block\ncomment |;\n(princ   1)'
+    assert lisp.one_line(src) == '(princ "a ; not a comment") (princ 1)'
+
+
+def test_one_line_keeps_escaped_quotes_and_spaces_inside_strings():
+    assert lisp.one_line('(princ "say \\"hi\\"   there")') == '(princ "say \\"hi\\"   there")'
+
+
+def test_a_short_program_goes_as_one_line():
+    doc = _Doc()
+    lisp.send(doc, "(progn\n  (setq a 1)\n  (princ a))")
+    assert doc.sent == ["(progn (setq a 1) (princ a))\n"]
+
+
+def test_a_long_program_is_split_on_whole_forms_and_every_line_fits():
+    #: The 2026-12-08 hang: one ~3,000 char eval left AutoCAD at "(_>".
+    forms = [f'(defun c:t{i} () (princ "{"x" * 150}"))' for i in range(20)]
+    doc = _Doc()
+    lisp.send(doc, "\n".join(forms))
+    assert len(doc.sent) > 1
+    assert all(len(line) <= lisp.MAX_LINE + 1 for line in doc.sent)
+    assert " ".join(l.rstrip("\n") for l in doc.sent) == " ".join(forms)
+
+
+def test_a_single_form_over_the_limit_is_refused_and_nothing_is_sent():
+    doc = _Doc()
+    with pytest.raises(Refused, match="Split it into smaller defuns"):
+        lisp.send(doc, f'(princ "{"x" * (lisp.MAX_LINE + 10)}")')
+    assert doc.sent == []
+
+
+@pytest.mark.parametrize("bad", ["(progn (princ 1)", "(princ 1))", '(princ "open)'])
+def test_unbalanced_source_is_refused_rather_than_left_at_the_continuation_prompt(bad):
+    doc = _Doc()
+    with pytest.raises(Refused):
+        lisp.send(doc, bad)
+    assert doc.sent == []
+
+
+def test_parens_inside_strings_do_not_count():
+    assert lisp.top_level_forms('(princ ")(") (princ 2)') == ['(princ ")(")', "(princ 2)"]
+
+
+def test_the_generated_programs_still_go_as_one_line():
+    from cadkit.render import _plot_program
+
+    for prog in (lisp.entget_program("C:\\t\\out.txt", '(quote ((0 . "VIEWPORT")))', (10, 40)),
+                 _plot_program("A4.1", "ARCH full bleed D (36.00 x 24.00 Inches)", "0,0",
+                               "C:\\t\\r.pdf")):
+        doc = _Doc()
+        lisp.send(doc, prog)
+        assert doc.sent == [prog + "\n"]
