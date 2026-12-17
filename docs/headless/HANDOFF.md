@@ -3,7 +3,24 @@
 Written 2026-12-04 at the end of the Awad Residence session (job 20-3383). The next session starts
 cold, in `D:\20_Experiments\autoCADMCP`. **Read `docs/STATUS.md` first, then this.**
 
-## Start here (2026-12-05, later)
+## Start here (2026-12-07)
+**Uncommitted on `headless`** (one session each; see the "one chat at a time" note):
+- **Revisions:** `cadkit/revision.py` and `tests/test_revision.py`, the `compare.rasters()`
+  refactor in `cadkit/compare.py`, and these docs.
+- **Sheet plotter:** `cadkit/sheetset.py`, `tools/plot_sheets.py` and `tests/test_sheetset.py`
+  (section below).
+- **`.mcp.json`:** a local change. Check it before committing.
+
+Suite: 628 passing.
+
+**Next for revisions:** Open #4 in [REVISIONS.md](REVISIONS.md). Wire `revision.plan` into
+`cad_plan(backend="headless", lisp=["pjc-rev.lsp"])` and a batch over a set of sheets. The batch
+must freeze `REV CLOUD*` in the after copy before rendering, and render the before fresh from the
+last-issued DWG. After that:
+- Open #2: test `PJCREV` in the GUI.
+- Open #3: an opt-in step that moves old plan deltas off `REV n`.
+
+## Earlier start (2026-12-05, later)
 **Steps 1-6 are done** on branch `headless`. Step 6 added playbook §47 (which backend, workspaces,
 promotion, `lisp=`), §48 (headless pitfalls, every one from this file and the progress notes) and
 §49 (the review loop: plan, modify, render, compare with side-effect sheets, hand over). The index
@@ -16,6 +33,20 @@ below):
 - `docs/STATUS.md` doesn't describe the headless backend yet.
 - `cad_compare` doesn't find the "other sheets that xref the edited file" itself.
 - The Awad job's `.mcp.json` doesn't set `CADKIT_STATE` into `JohnExport` (John's edit or OK).
+
+## Sheet plotter for stacked layouts (2026-12-07, not committed)
+`cadkit/sheetset.py` + `tools/plot_sheets.py` plot a "stacked" set: every sheet in ONE layout,
+each marked by a 36x24 rectangle on a no-plot layer, which is how Herve Daridan's sets are built
+(Earlham / Sultan, `OneDrive\Employment\01-HerveDaridan\EARLHAM\DECEMBER`). One probe run
+finds the frames and names them by sheet number, one run `-PLOT`s each as a 1:1 window on full-bleed
+ARCH D with `monochrome.ctb`, and the pages are merged with bookmarks. The source is copied and
+never opened, saved or re-set-up. **Measured:** the console does not plot raster images at all, and
+reports every IMAGEDEF path as empty, so images are found by name under the job (duplicates settled
+by pixel size) and laid into the PDF under the linework. Paper-space ones go in directly; model-space
+ones are mapped through and cropped to each viewport. Paths under any Dropbox folder are refused
+(John's rule for Herve's work). Earlham: 11 sheets, ~8 s of console time, 26 images placed, matches
+Herve's own October PDF. **Not yet an MCP tool.** Wiring it into `cad_render`, and feeding two runs to
+`cad_compare` for week-to-week reviews, are the obvious next steps. Tests: `tests/test_sheetset.py`.
 
 ## Before sharing (John, 2026-12-05)
 The first person John wants to share this with, soonish, is his partner at PJC. He wants it
@@ -90,7 +121,9 @@ server to enforce them; see `OneDrive\...\02 - Materials\PJC STANDARDS LIBRARY\0
 - **Not done:** default new text to `Arial Baltic` at the viewport's height (`[heights]` in the
   TOML is ready for it).
 - Revision deltas: turn `cad_compare` regions into clouds plus a `Delta` block, and add the delta row across the set.
-  - **Started 2026-12-05:** the calibration and design are in `docs/headless/REVISIONS.md`. `pjc-rev.lsp` is written and tested headless (`lisp/pjc-rev.lsp`, copied to `lisp_dir`); the next task is `cadkit/revision.py`. See "Status" and "Open" there.
+  - **Started 2026-12-05:** the calibration and design are in `docs/headless/REVISIONS.md`. `pjc-rev.lsp` is written and tested headless (`lisp/pjc-rev.lsp`, copied to `lisp_dir`). `cadkit/revision.py` is done too: compare regions become clouds and the
+    `pjcrev:run` call, checked on Awad (6 clouds, end to end on the console). Next: hook it into
+    `cad_plan` and a batch over a set of sheets. See "Status" and "Open" there.
 
 ## Why
 On 2026-12-03/04, all the Awad TP-comment revisions on A3.1 were done **headlessly** with AutoCAD 2025's

@@ -1,7 +1,20 @@
 # Status — read this first
 
-Last updated **2026-12-05**. Written to be picked up cold by a session with no memory of
+Last updated **2026-12-07**. Written to be picked up cold by a session with no memory of
 building this.
+
+**Newest (2026-12-05/07, branch `headless`, not all committed): PJC revisions and standards.**
+- **Revision clouds.** `lisp/pjc-rev.lsp` (copied to `lisp_dir`) draws the clouds, the deltas
+  and the title-block row, in the GUI (`PJCREV`) or headless.
+- **`cadkit/revision.py`** turns a before/after PDF pair into the spread, the mode (clouds or one
+  whole-sheet cloud), the cloud boxes and the `pjcrev:run` call. It was checked on Awad A3.1:
+  6 clouds, run end to end on the console.
+- **Calibration and status:** [headless/REVISIONS.md](headless/REVISIONS.md).
+- **`cad_check` enforces the office standards** when `CADKIT_STANDARDS` is set: Arial, a minimum
+  text height, and `PJCPlot.ctb`.
+- **A stacked-layout sheet plotter** (`cadkit/sheetset.py`, `tools/plot_sheets.py`, Herve's
+  sets) came from a parallel session.
+- Suite: 628 passing.
 
 **Newest (2026-12-04, branch `headless`): a second backend.** `cad_plan(backend="headless")`
 runs an AutoLISP script on a scratch copy through `accoreconsole.exe`, in its own process, so

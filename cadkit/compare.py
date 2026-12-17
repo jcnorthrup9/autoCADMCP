@@ -282,6 +282,26 @@ def standalone(path: str) -> str:
 
 
 # ------------------------------------------------------------------ the compare
+def rasters(before: str, after: str, dpi: int, paper_window=None):
+    """Both pages rasterized and diffed: (a, b, diff, removed, added), the masks boolean.
+
+    Shared with `cadkit.revision`, which measures spread at its own dpi. The caller has
+    checked that the two PDFs are on the same paper.
+    """
+    import numpy as np
+
+    a = gray(before, dpi, paper_window)
+    b = gray(after, dpi, paper_window)
+    if a.shape != b.shape:
+        #: Same paper to within SIZE_TOL can still round to a pixel apart.
+        if max(abs(a.shape[0] - b.shape[0]), abs(a.shape[1] - b.shape[1])) > 1:
+            raise Refused(f"rasters differ in size: {a.shape} vs {b.shape}")
+        hh, ww = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
+        a, b = a[:hh, :ww], b[:hh, :ww]
+    diff = np.abs(a.astype(np.int16) - b.astype(np.int16)) > DIFF
+    return a, b, diff, diff & (a < b), diff & (b < a)
+
+
 def _same_file(p: str, q: str) -> bool:
     return os.path.normcase(os.path.abspath(p)) == os.path.normcase(os.path.abspath(q))
 
@@ -316,18 +336,8 @@ def compare(before: str, after: str, out_dir: str, *, paper_window=None, dpi: in
             raise Refused(f"paper_window {list(paper_window)} is not inside the "
                           f"{sa[0]:.2f}x{sa[1]:.2f} sheet", paper_window=list(paper_window))
 
-    a = gray(before, dpi, paper_window)
-    b = gray(after, dpi, paper_window)
-    if a.shape != b.shape:
-        #: Same paper to within SIZE_TOL can still round to a pixel apart.
-        if max(abs(a.shape[0] - b.shape[0]), abs(a.shape[1] - b.shape[1])) > 1:
-            raise Refused(f"rasters differ in size: {a.shape} vs {b.shape}")
-        hh, ww = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
-        a, b = a[:hh, :ww], b[:hh, :ww]
+    a, b, diff, rem, add = rasters(before, after, dpi, paper_window)
     H = a.shape[0]
-    diff = np.abs(a.astype(np.int16) - b.astype(np.int16)) > DIFF
-    rem = diff & (a < b)
-    add = diff & (b < a)
     rs, noise = regions(diff, rem, dpi)
     origin = (float(paper_window[0]), float(paper_window[1])) if paper_window else (0.0, 0.0)
     boxes = [(r["x0"], r["y0"], r["x1"], r["y1"]) for r in rs]

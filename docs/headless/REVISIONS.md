@@ -138,11 +138,40 @@ Those renders used `fonts="review"`, because the Awad xrefs use `archt.shx`, `ar
 `arch-ss.shx`, which aren't installed. The headless render refuses a PDF with substituted fonts by
 default.
 
+## Status: `cadkit/revision.py` written (2026-12-05)
+- **`revision.plan(before_pdf, after_pdf, n=, desc=, layout=, date=)`** returns:
+  - the spread, the mode, and the cloud boxes;
+  - flags;
+  - `lisp`, the lines that call `pjcrev:run`. Each is under 134 characters. The description and
+    layout go through `set_string`.
+- **Its parts:** `spread`, `group`, `pad`, `choose`, `lisp_call`, and `parse_log`, which reads
+  the `PJCREV|...` records back. `compare.rasters` is now shared with `cad_compare`.
+- **Grouping.** It merges the growing boxes, not only the original regions, so no two clouds
+  overlap. It drops regions outside the drawing area (the title block's own changes) and lists
+  them.
+- **Drawing area.** The default is x < 32.6 on a 36x24 sheet. Any other paper needs
+  `drawing_area=`.
+- **Flags:**
+  - the 10–20% band (a judgment call);
+  - a `mode=` override;
+  - a single region over 80% of the drawing area (an old cloud not frozen, lesson 2).
+- **Refusals:** nothing to cloud in the drawing area, a bad date, `Model`, and non-ANSI text.
+- **Checked against the real PDFs.**
+  - Awad A3.1 REV1 gives a spread of 6.2% and 6 clouds.
+  - v1–v8 match their rows in the table (spread and cloud count).
+  - Churn comes out at 5%, not the table's 9%, because the scratch script's ink measure is
+    unknown. Churn is reported only; the rule doesn't use it.
+- **End to end on the console.**
+  - The emitted lines plus the `pjc-rev.lsp` library ran on a scratch copy of the archived Awad
+    set as n=3.
+  - The log shows 6 clouds, 6 deltas, row 3 and DONE.
+  - The render shows each cloud around a real edit.
+- **Tests:** `tests/test_revision.py` (35). Suite: 605 then; 628 on 2026-12-07, with the sheet
+  plotter's tests.
+- **Not yet a tool.** Nothing in `cadmcp/` calls it; Open #4 is that wiring.
+
 **Open.**
-1. **`cadkit/revision.py`.** It turns compare regions into cloud boxes: compute the spread, pick
-   the mode, group the boxes within 1.0", pad them by 1/8", and emit the `pjcrev:run` call. The
-   scratch `boxes.py` grouped regions by the gap between boxes, not by cell spread. It still
-   reproduced Awad's 6 clouds.
+1. ~~`cadkit/revision.py`~~ Done (above).
 2. **Test `PJCREV` in the GUI.** Only the console has run it so far.
 3. **Moving old plan deltas (opt-in).** On sheets drawn before this, the plan deltas sit on `REV n`
    and reappear when that layer is turned on (Awad's revision 1 delta, at about 20.2,4.4). An

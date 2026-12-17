@@ -9,6 +9,7 @@
       ],
       "env": {
         "CADKIT_JOB": "D:\\20_Experiments\\autoCADMCP",
+        "CADKIT_STANDARDS": "C:\\Users\\bletch\\OneDrive\\Employment\\01-PJCDrafting\\02 - Materials\\PJC STANDARDS LIBRARY\\01 - CAD Standards\\pjc_standards.toml",
         "PYTHONUTF8": "1",
         "PYTHONUNBUFFERED": "1"
       }
