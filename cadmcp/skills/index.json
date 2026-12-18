@@ -1,6 +1,6 @@
 {
  "source": "playbook.md",
- "sha256": "a2da59f6065639da0ff9d1bcbd37c9427dda0bc4be24539edf3357fdeddb0309",
+ "sha256": "0c9262691bfcb6fe572bdadfa0e3c9d2776415b0edfd3642955b97a2e5d91c0a",
  "sections": [
   {
    "id": "1",
@@ -84,7 +84,7 @@
    "slug": "dimensions-stay-clear-of-the-linework",
    "title": "Dimensions stay clear of the linework (a standing rule)",
    "scope": "universal",
-   "chars": 1813
+   "chars": 2069
   },
   {
    "id": "8",

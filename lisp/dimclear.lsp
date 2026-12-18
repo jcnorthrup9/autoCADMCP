@@ -32,6 +32,8 @@
 ;;;    4. a hidden adjustable-shelf line under a dim: break the shelf
 ;;;       line 1" clear of the dimension.
 ;;;  Never mask dimension text to make the finding go away.
+;;;  Dimensions stay on the OUTSIDE of the run: a plan chain that crosses a
+;;;  wall to reach its points is correct. Leave walls out of objpat on plans.
 ;;; ==================================================================
 
 (vl-load-com)

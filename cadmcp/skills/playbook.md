@@ -226,8 +226,11 @@ reported):
 **Two false positives to filter out first:** arrows and ticks land on their own extension
 lines (dimclear shortens the dim line 1.6 at each end for this). A tall object's bbox also
 swallows the dims beside it, so test real segments, not bboxes. Look at a check plot before
-moving anything: a plan dim crossing a wall it has to reach past is a layout question for
-the user, not something to quietly move.
+moving anything.
+**Dimensions belong on the OUTSIDE of the run; that outranks the clearance check.** In plan,
+a chain outboard of the cabinets that crosses a wall to reach its end points is correct: leave
+it. Never pull a chain inside to the room side to clear a wall (Casa Ridge SD-02, 12-18: John
+reverted it). Run the check on plans with the wall layer left out of the object layers.
 
 ## 8. Marking up a form PDF (the City's letter)
 The checker boxes are **not** form fields or annotations — they are two paren glyphs in the
