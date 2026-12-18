@@ -203,6 +203,32 @@ blocks on a layer that is **frozen in that sheet's viewport so it never plots**.
 the layer's global On/Freeze, not per-viewport freeze, so geometry can be an obstacle in the
 script and invisible on the sheet. **The render is what decides** — always look.
 
+## 7b. Dimensions stay clear of the linework (a standing rule)
+**No dimension may overlap a line or cross into the drawn objects.** That means the
+dimension LINE never runs along or through cabinetry, walls, floor or finish lines, and the
+dimension TEXT never sits on a line. Extension lines are exempt: they touch what they
+measure. The rule is for every drawing and every dimension, existing ones included. Check it
+after any dimensioning work, before saying a sheet is done:
+`load_lisp_file lisp/dimclear.lsp`, then `(dimclear:run "<object layers>" "<dim layers>")`.
+It returns nil when everything is clear, otherwise each dimension with what it hits.
+
+Fixes that worked (Casa Ridge, 12-18: 50 raw findings became 17 real ones, all fixed or
+reported):
+- A **finish-floor line running under a kick dim**: trim the floor line 1" short of the dim.
+- A **chain drawn inside a wall hatch**: move the whole chain 3" past the face.
+- **Text straddling an edge**: slide the text along its own line (set DIMTMOVE flag 128 in
+  group 70, move group 11); when no spot on the line clears, move the dim line into the open
+  area first.
+- A **hidden adjustable-shelf line under a dim**: break the shelf line 1" clear.
+- **No room at all** (2" between an opening and a column): move the dim to where the
+  matching sheet puts it.
+**Never mask dimension text** to clear a finding: a mask hides the dimension's own subject.
+**Two false positives to filter out first:** arrows and ticks land on their own extension
+lines (dimclear shortens the dim line 1.6 at each end for this). A tall object's bbox also
+swallows the dims beside it, so test real segments, not bboxes. Look at a check plot before
+moving anything: a plan dim crossing a wall it has to reach past is a layout question for
+the user, not something to quietly move.
+
 ## 8. Marking up a form PDF (the City's letter)
 The checker boxes are **not** form fields or annotations — they are two paren glyphs in the
 text, `N.   (        )  text`. Find them from `get_text("words")`: a line whose FIRST token

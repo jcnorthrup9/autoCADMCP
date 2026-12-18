@@ -1,6 +1,6 @@
 {
  "source": "playbook.md",
- "sha256": "349c48a7ac2a8c3891f76bc05f35b2e2f6adbdd1ea0cb6f64a90276dffde9fc2",
+ "sha256": "a2da59f6065639da0ff9d1bcbd37c9427dda0bc4be24539edf3357fdeddb0309",
  "sections": [
   {
    "id": "1",
@@ -78,6 +78,13 @@
    "title": "Annotation conventions, and checking them",
    "scope": "job",
    "chars": 6329
+  },
+  {
+   "id": "7b",
+   "slug": "dimensions-stay-clear-of-the-linework",
+   "title": "Dimensions stay clear of the linework (a standing rule)",
+   "scope": "universal",
+   "chars": 1813
   },
   {
    "id": "8",
